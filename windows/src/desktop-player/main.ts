@@ -244,6 +244,8 @@ async function syncVideo(t: MusicTrack | null) {
   const seq = videoGate.next();
   videoPaused = null;
   setVideo(false);
+  pickedLyrics = false;
+  setVideoLyrics(false, "");
   if (!t) {
     void Bridge.desktopVideo("", [], 0, 0, false);
     return;
@@ -251,7 +253,9 @@ async function syncVideo(t: MusicTrack | null) {
   const playing = t.status === "Playing";
   const shown = await Bridge.desktopVideo(t.title, t.artists, t.lengthMs / 1000, musicPosition(t as MusicInfo) / 1000, playing);
   if (!videoGate.isCurrent(seq)) return;
-  setVideo(!!shown);
+  setVideo(!!shown?.shown);
+  pickedLyrics = !!shown?.shown && !!shown.lyrics;
+  setVideoLyrics(pickedLyrics, t.title);
   syncVideoPlay();
   syncVideoPosition();
 }
@@ -271,6 +275,18 @@ function syncVideoTimer() {
     window.clearInterval(videoSyncTimer);
     videoSyncTimer = null;
   }
+}
+
+/** The video on screen is a lyric video: its picture carries the words, so our overlay stays hidden. The lyrics
+ *  button (`lyricsOn`) is the user's and is left alone. Without a video, or one without lyrics, the overlay stays. */
+let videoHasLyrics = false;
+/** What the resolver said about the picked video (kept while the stream is down: it comes back the same). */
+let pickedLyrics = false;
+function setVideoLyrics(on: boolean, title: string) {
+  if (on === videoHasLyrics) return;
+  videoHasLyrics = on;
+  if (title) void Bridge.log(`desktop player: ${on ? "the video carries the lyrics, ours are hidden" : "the video has no lyrics, ours show"}: ${title}`);
+  paintLyric();
 }
 
 function setVideo(on: boolean) {
@@ -546,9 +562,10 @@ function paintLyric() {
     shownLine = text;
     if (text) lyric.textContent = text;
   }
-  lyric.classList.toggle("on", lyricShown(text, lyricsOn));
+  const lyricsShown = lyricShown(text, lyricsOn, videoHasLyrics);
+  lyric.classList.toggle("on", lyricsShown);
   kinetic.show(text, nextText, lineMs);
-  kinetic.setOn(lyricShown(text, lyricsOn));
+  kinetic.setOn(lyricsShown);
   kinetic.setPlaying(t?.status === "Playing" && !document.hidden);
 }
 
@@ -620,12 +637,14 @@ async function main() {
   // the video stream stopped on its own: the page's scene again, never a black window
   void onEvent("desktop-video-gone", () => {
     setVideo(false);
+    setVideoLyrics(false, "");
     syncVideoTimer();
   });
   // the dropped stream was resolved again and plays where the song is
   void onEvent("desktop-video-back", () => {
     if (!track) return;
     setVideo(true);
+    setVideoLyrics(pickedLyrics, track.title);
     videoPaused = null;
     syncVideoPlay();
     syncVideoPosition();

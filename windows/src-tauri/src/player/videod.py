@@ -2,12 +2,14 @@
 # on stdin and one per answer on stdout, so yt-dlp and ytmusicapi are imported once and every answer is cached.
 #
 #   → {"id": 7, "title": "Houdini", "artists": ["Dua Lipa"], "length": 186}
-#   ← {"id": 7, "video": {"id": "suAR1PYFNYA", "url": "https://…", "offset": 0.0, "measured": false}}
-#     (or "video": null, or "error")
+#   ← {"id": 7, "video": {"id": "suAR1PYFNYA", "url": "https://…", "offset": 0.0, "measured": false, "lyrics": false},
+#      "reason": "ok"}   (or "video": null with "reason": "sin_resultados" | "sin_candidatos", or "error": "red: …")
 #   → {"id": 8, "op": "refine", "title": …, "artists": […], "length": 186, "video": "suAR1PYFNYA"}
 #   ← {"id": 8, "offset": 2.74}   (a "measured": false pick's real offset, null when it does not line up)
 #
-# "video" is the song's official music video (never a lyric/live/remix cut) and the direct URL of its ≤720p
+# "video" is the song's best-scored video (the artist's / VEVO's official one first; lyric, audio, cover and
+# visualizer cuts only as a last resort, flagged "lyrics" when the title or channel says lyric; never a live or
+# remix cut) and the direct URL of its ≤720p
 # picture stream, which mpv plays without running yt-dlp again. `offset` is where the song starts inside the
 # video, in seconds: 0 for a video as long as the song; for a longer one (an intro of its own) it is measured by
 # lining up the two audio tracks, and a video that does not line up is not used.
@@ -23,15 +25,20 @@ YTDLP_CONF = os.path.join(HOME, ".config/coucou/yt-dlp.conf")
 CACHE_FILE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "coucou", "videos.json")
 VIDEO_FORMAT = "bestvideo[height<=?720][vcodec^=avc1]/bestvideo[height<=?720]/best[height<=?720]"
 
-# Words that mark another cut of the song: lyric videos (the page already shows the lyrics), live takes, remixes,
-# "official audio" stills... A word in the song's own title (a "Remix" the user plays) does not count.
+# Words that mark another cut of the song: live takes, remixes... (excluded). A word in the song's own title (a
+# "Remix" the user plays) does not count.
 NOT_THE_VIDEO = [
-    "lyric", "lyrics", "letra", "letras", "karaoke", "visualizer", "visualiser", "live", "en vivo", "en directo",
-    "tour", "concert", "concierto", "cover", "remix", "acapella", "a cappella", "8d", "slowed", "reverb", "sped up",
-    "nightcore", "extended", "loop", "hour", "instrumental", "tutorial", "reaction", "mashup", "traducida",
-    "subtitulado", "audio", "version", "mix", "edit", "fanmade", "amv", "clean", "bass boosted", "parody", "parodia",
+    "karaoke", "live", "en vivo", "en directo", "tour", "concert", "concierto", "acapella", "a cappella", "8d",
+    "slowed", "reverb", "sped up", "nightcore", "extended", "loop", "hour", "instrumental", "tutorial", "reaction",
+    "mashup", "remix", "version", "mix", "edit", "fanmade", "amv", "clean", "bass boosted", "parody", "parodia",
     "teaser", "trailer", "behind the scenes", "performance", "session",
 ]
+# A lyric video already carries the words on screen (the page then hides its own lyrics): the channel's real video
+# is preferred, a lyric one stands in when it is all there is.
+LYRIC_WORDS = ["lyric", "lyrics", "letra", "letras", "con letra", "traducida", "subtitulado", "sub espanol"]
+# Audio-only stills, covers and visualizers: also last resort.
+WEAK_WORDS = ["audio", "cover", "visualizer", "visualiser"]
+PICKS_VERSION = "v2|"  # cache key prefix: a change of the scoring drops what older versions remembered
 SAME_LENGTH_S = 5      # this close to the song's length: same timeline, offset 0
 MAX_INTRO_S = 120      # a longer official video is lined up by its audio, up to this much extra
 MIN_CORR = 0.40        # the alignment's band correlation must reach this (true pairs 0.59-0.99, other songs <= 0.25)
@@ -62,28 +69,72 @@ def views(r):
     return int(n * {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[m.group(2).upper()])
 
 
-def candidates(results, title, artists, length_s):
-    """Official music videos of the song, most watched first (an artist also uploads lyric videos and
-    visualizers under the bare song title, with a fraction of the views), each with its extra length (s)."""
+def artist_hit(r, wanted, loose=False):
+    """The result's channel is one of the song's artists (or the artist's VEVO channel: "FuerzaRegidaVEVO")."""
+    for a in r.get("artists") or []:
+        ch = norm(a.get("name"))
+        chs = ch.replace(" ", "")
+        for w in wanted:
+            if ch == w or (len(w) > 2 and w.replace(" ", "") in chs) or (loose and has_words(w, norm(r.get("title")))):
+                return True
+    return False
+
+
+def is_lyric(r, own=""):
+    """The title or the channel says it is a lyric video (the words are on the picture). Burned-in subtitles
+    without that word cannot be told from the metadata."""
+    text = norm(r.get("title")) + " | " + " ".join(norm(a.get("name")) for a in r.get("artists") or [])
+    return any(has_words(w, text.replace("|", " ")) and not has_words(w, own) for w in LYRIC_WORDS)
+
+
+def score(r, extra, own, wanted):
+    """Higher is better: the artist's own channel (or VEVO) and its official video type, how much it is watched,
+    a length that fits the song; lyric / audio / cover / visualizer cuts are penalised, not dropped."""
+    rt = norm(r.get("title"))
+    chans = " ".join(norm(a.get("name")) for a in r.get("artists") or [])
+    sc = min(math.log10(views(r) + 1), 9.0)
+    sc += 6.0 if artist_hit(r, wanted) else 0.0
+    sc += 3.0 if "vevo" in chans.replace(" ", "") else 0.0
+    sc += 4.0 if r.get("videoType") == "MUSIC_VIDEO_TYPE_OMV" else 0.0
+    sc += 3.0 if abs(extra) <= SAME_LENGTH_S else 0.0
+    sc -= 5.0 if is_lyric(r, own) else 0.0
+    sc -= 8.0 if any(has_words(w, rt) and not has_words(w, own) for w in WEAK_WORDS) else 0.0
+    return sc
+
+
+def candidates(results, title, artists, length_s, loose=False):
+    """Videos of the song, best first (see `score`), each with its extra length (s). `loose` (the second try):
+    any video type, a wider length range, the artist in the title is enough."""
     bare = norm(re.sub(r"\(.*?\)|\[.*?\]| - .*$", "", title or "")) or norm(title)
     own = norm(title)
     wanted = {norm(a) for a in artists if norm(a)}
+    short, long_ = (-3 * SAME_LENGTH_S, 2 * MAX_INTRO_S) if loose else (-SAME_LENGTH_S, MAX_INTRO_S)
     out = []
     for r in results:
         rt = norm(r.get("title"))
-        if not r.get("videoId") or r.get("videoType") != "MUSIC_VIDEO_TYPE_OMV" or not has_words(bare, rt):
+        if not r.get("videoId") or not has_words(bare, rt):
+            continue
+        if not loose and r.get("videoType") not in ("MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC"):
             continue
         if any(has_words(w, rt) and not has_words(w, own) for w in NOT_THE_VIDEO):
             continue
-        if not ({norm(a.get("name")) for a in r.get("artists") or []} & wanted):
+        if not artist_hit(r, wanted, loose):
             continue
         d = r.get("duration_seconds") or 0
         extra = d - length_s if (length_s and d) else 0
-        if length_s and (not d or extra < -SAME_LENGTH_S or extra > MAX_INTRO_S):
+        if length_s and (not d or extra < short or extra > long_):
             continue
-        out.append((abs(extra), extra, r))
-    out.sort(key=lambda c: (-views(c[2]), c[0]))
+        out.append((score(r, extra, own, wanted), extra, r))
+    out.sort(key=lambda c: -c[0])
     return [(extra, r) for _, extra, r in out]
+
+
+def clean_query(title, artists):
+    """The search without the title's suffixes ("(Official Video)", "- Remastered", "feat. ...") and the artist's first name."""
+    t = re.sub(r"\(.*?\)|\[.*?\]| - .*$", "", title or "")
+    t = re.sub(r"\b(feat|ft|featuring)\b\.?.*$", "", t, flags=re.I)
+    t = re.sub(r"\b(official|music|video|audio|lyrics?|letra|oficial)\b", " ", t, flags=re.I)
+    return " ".join(((artists[0] if artists else "") + " " + t).split())
 
 
 # ── audio alignment ───────────────────────────────────────────────────────────
@@ -238,14 +289,24 @@ def align(video_env, song_env, extra_s):
 
 
 def selftest_pick():
-    r = lambda vid, d, v, t="peliculiando": {"videoId": vid, "title": t, "duration_seconds": d, "views": v,
-                                            "videoType": "MUSIC_VIDEO_TYPE_OMV", "artists": [{"name": "Fuerza Regida"}]}
-    res = [r("lyric", 209, "76K"), r("mv", 210, "13M"), r("viz", 203, "3.4K"), r("long", 377, "17M"),
-           r("letra", 209, "9M", "peliculiando (Letra)")]
+    r = lambda vid, d, v, t="peliculiando", ch="Fuerza Regida", ty="MUSIC_VIDEO_TYPE_OMV": {
+        "videoId": vid, "title": t, "duration_seconds": d, "views": v, "videoType": ty, "artists": [{"name": ch}]}
+    res = [r("lyric", 209, "76K", "peliculiando (Lyric Video)"), r("mv", 210, "13M"), r("viz", 203, "3.4K"),
+           r("long", 377, "17M"), r("letra", 209, "9M", "peliculiando (Letra)"), r("aud", 209, "50M", "peliculiando (Audio)"),
+           r("live", 209, "90M", "peliculiando (Live)"), r("vevo", 209, "12M", ch="FuerzaRegidaVEVO"),
+           r("other", 209, "99M", ch="Otro Canal")]
     got = [x["videoId"] for _, x in candidates(res, "peliculiando", ["Fuerza Regida"], 209)]
-    assert got == ["mv", "lyric"], got  # 203 s is 6 s short, 377 s too long, "(Letra)" a lyric video
+    # the official video first (the VEVO channel gets a bonus); lyric/letra/audio last, not dropped; 203 s is
+    # 6 s short, 377 s too long, "Live" another cut, another channel not the artist's
+    assert got == ["vevo", "mv", "letra", "lyric", "aud"], got
+    assert is_lyric(res[0]) and is_lyric(res[4]) and not is_lyric(res[1]) and not is_lyric(res[0], "peliculiando lyric video")
+    assert [x["videoId"] for _, x in candidates(res, "peliculiando", ["Fuerza Regida"], 209)][:1] == ["vevo"]
+    # loose: another type and a longer cut are tried only on the second pass
+    odd = [r("odd", 360, "1M", ty="MUSIC_VIDEO_TYPE_ATV")]
+    assert not candidates(odd, "peliculiando", ["Fuerza Regida"], 209) and candidates(odd, "peliculiando", ["Fuerza Regida"], 209, True)
+    assert clean_query("Houdini (Official Video) - Remastered feat. Someone", ["Dua Lipa"]) == "Dua Lipa Houdini"
     assert views({"views": "1.2B"}) == 1_200_000_000 and views({}) == 0 and views({"views": "15K"}) == 15000
-    print("selftest: most watched official video first: ok")
+    print("selftest: best official video first, lyric cuts last: ok")
 
 
 def selftest():
@@ -338,35 +399,55 @@ class Resolver:
                 return r.get("videoId"), r.get("duration_seconds") or 0
         return None, 0
 
+    def search(self, query):
+        return self.ytm.search(query, filter="videos", limit=20)
+
     def pick(self, title, artists, length):
-        key = "\u001f".join([norm(title), ",".join(sorted(norm(a) for a in artists)), str(round(length or 0))])
+        """(the video's pick or None, why not). Reasons: ok, sin_resultados (the search came back empty twice),
+        sin_candidatos (results, but none fits the song). A network failure raises (and is not remembered)."""
+        key = PICKS_VERSION + "\u001f".join([norm(title), ",".join(sorted(norm(a) for a in artists)), str(round(length or 0))])
         with self.lock:
-            if key in self.cache["picks"]:
-                return self.cache["picks"][key]
-        results = self.ytm.search(" ".join([artists[0] if artists else "", title]), filter="videos", limit=20)
-        found = None
-        cands = candidates(results, title, artists, length)
-        # The most watched one is the music video. About as long as the song, it shows at once from the song's
+            if self.cache["picks"].get(key):
+                return self.cache["picks"][key], "ok"
+        found, reason, cands = None, "sin_resultados", []
+        # the title as it is, then a clean query (no "(Official Video)" or other suffix) with a wider tolerance
+        for query, loose in ((" ".join([artists[0] if artists else "", title]), False), (clean_query(title, artists), True)):
+            results = self.search(query)
+            if results:
+                reason = "sin_candidatos"
+            cands = candidates(results, title, artists, length, loose)
+            if cands:
+                break
+            print(json.dumps({"log": f"pick {title}: {len(results)} results, none fits ({'loose' if loose else 'strict'})"}),
+                  file=sys.stderr, flush=True)
+        if not cands:
+            return None, reason
+        # The best scored one is the music video. About as long as the song, it shows at once from the song's
         # own time (`refine` measures the few seconds it may still be off while it plays); longer, it is lined
-        # up by its audio first, and if it does not line up the most watched same-length one stands in.
+        # up by its audio first, and if it does not line up the best same-length one stands in.
+        own = norm(title)
+        lyric_of = {r["videoId"]: is_lyric(r, own) for _, r in cands}
         same = [r for extra, r in cands if abs(extra) <= SAME_LENGTH_S]
-        if cands and abs(cands[0][0]) <= SAME_LENGTH_S:
+        if abs(cands[0][0]) <= SAME_LENGTH_S:
             found = {"id": cands[0][1]["videoId"], "offset": 0.0, "measured": False}
-        elif cands:
+        else:
             longer = [(extra, r) for extra, r in cands if extra > SAME_LENGTH_S][:2]
             sid, _ = self.song_id(title, artists)
-            if sid:
+            if sid and longer:
                 try:
                     found = self.measure(sid, longer)
                 except Exception as e:  # a failed download: no answer now, but not remembered either
                     print(json.dumps({"log": f"align {title}: {e}"}), file=sys.stderr, flush=True)
                     if not same:
-                        return None
+                        raise
             if not found and same:
                 found = {"id": same[0]["videoId"], "offset": 0.0, "measured": False}
+        if not found:
+            return None, "sin_candidatos"
+        found["lyrics"] = lyric_of.get(found["id"], False)
         with self.lock:
             self.cache["picks"][key] = found
-        return found
+        return found, "ok"
 
     def audio_features(self, video_id, seconds):
         """Band features of the first `seconds` of the video's audio. YouTube hands out the odd stream URL that
@@ -406,7 +487,7 @@ class Resolver:
         """The measured offset of a video about as long as the song (the pick was shown with 0): stored in the
         pick, so the next time it starts right away. None when it does not line up (then 0 stays)."""
         title, artists, vid = req.get("title") or "", req.get("artists") or [], req.get("video") or ""
-        key = "\u001f".join([norm(title), ",".join(sorted(norm(a) for a in artists)), str(round(req.get("length") or 0))])
+        key = PICKS_VERSION + "\u001f".join([norm(title), ",".join(sorted(norm(a) for a in artists)), str(round(req.get("length") or 0))])
         with self.lock:
             hit = self.cache["picks"].get(key)
         if hit and hit.get("measured"):
@@ -423,14 +504,15 @@ class Resolver:
         return found["offset"] if found else None
 
     def answer(self, req):
-        found = self.pick(req.get("title") or "", req.get("artists") or [], req.get("length") or 0)
+        """(the video with its stream URL or None, why not)."""
+        found, reason = self.pick(req.get("title") or "", req.get("artists") or [], req.get("length") or 0)
         if not found:
-            return None
+            return None, reason
         if req.get("fresh"):
             # the cached URL just failed in mpv (YouTube answers the odd stream URL with 403): a new one
             with self.lock:
                 self.cache["urls"].pop(found["id"], None)
-        return dict(found, url=self.stream(found["id"]))
+        return dict(found, url=self.stream(found["id"])), "ok"
 
 
 class _Quiet:
@@ -465,10 +547,13 @@ def main():
             if req.get("op") == "refine":
                 reply({"id": req.get("id"), "offset": r.refine(req)})
             else:
-                reply({"id": req.get("id"), "video": r.answer(req)})
+                video, reason = r.answer(req)
+                reply({"id": req.get("id"), "video": video, "reason": reason})
             r.save()
         except Exception as e:
-            reply({"id": req.get("id"), "error": str(e) or e.__class__.__name__})
+            # "red:" a network failure (the search or the stream could not be reached), "error:" anything else
+            net = isinstance(e, OSError) or any(n in type(e).__name__ for n in ("Connection", "Timeout", "URLError", "SSL"))
+            reply({"id": req.get("id"), "error": ("red: " if net else "error: ") + (str(e) or e.__class__.__name__)})
 
     for line in sys.stdin:
         try:

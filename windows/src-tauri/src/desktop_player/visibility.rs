@@ -115,6 +115,23 @@ pub fn foreign_action(stacking: &[Win], shown: bool, was_hidamari: bool, was_abo
     }
 }
 
+/// A raise the window manager swallowed (live, the video window stayed over the player until the next restack)
+/// is tried again, this many raises in all while something stays above, then left as it is: a wallpaper app that
+/// raises itself back cannot make a loop.
+pub const RAISE_TRIES: u8 = 3;
+
+/// Whether the watcher should look again soon: something is still above after a raise of ours that did not stick.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn retry_wanted(above: bool, raises: u8) -> bool {
+    above && raises > 0 && raises < RAISE_TRIES
+}
+
+/// `was_above` as `foreign_action` takes it: a raise that has not stuck yet does not count as "already above".
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn was_above_for_action(above: bool, raises: u8) -> bool {
+    above && raises >= RAISE_TRIES
+}
+
 /// What "something was above" is remembered as: only what an iteration really judged with the player on
 /// screen. Live, the video window came above while the player was being shown (not judged yet); remembering
 /// it as already above swallowed the raise, and the video covered the player until another restack (8 s).
@@ -260,10 +277,19 @@ mod linux {
         let mut above = foreign_desktop_above(&first);
         // true once we have dealt with the Hidamari window that is present (not before our window shows)
         let mut hidamari = false;
+        // raises done since nothing was above (see RAISE_TRIES)
+        let mut raises: u8 = 0;
         publish(app, last);
         loop {
-            let mut relevant = false;
-            let mut next = Some(c.wait_for_event()?);
+            let retrying = retry_wanted(above, raises);
+            let mut relevant = retrying;
+            let mut next = if retrying {
+                // no event comes when a raise did not stick: look again soon
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                c.poll_for_event()?
+            } else {
+                Some(c.wait_for_event()?)
+            };
             // Drain what is already queued so a burst costs one recompute.
             while let Some(ev) = next {
                 if let Event::PropertyNotify(p) = ev {
@@ -293,14 +319,23 @@ mod linux {
                 // One snapshot of "shown" per iteration: the action and the state both derive from it.
                 let shown = window::is_shown();
                 judged = shown;
-                taken = foreign_action(&wins, shown, hidamari, above);
+                taken = foreign_action(&wins, shown, hidamari, was_above_for_action(above, raises));
                 match taken {
-                    Action::Raise => window::raise(app),
+                    Action::Raise => {
+                        raises = raises.saturating_add(1);
+                        if raises > 1 {
+                            crate::log::line(format!("desktop player: still covered, raising again ({raises}/{RAISE_TRIES})"));
+                        }
+                        window::raise(app)
+                    }
                     Action::StopHidamari => stop_hidamari(),
                     Action::None => {}
                 }
             }
             above = next_above(judged, now_above);
+            if !now_above {
+                raises = 0;
+            }
             hidamari = next_hidamari(present, hidamari, taken);
         }
     }
@@ -433,6 +468,21 @@ mod tests {
         assert!(!above, "not remembered as already above");
         // the next restack, the player now on screen: the raise happens
         assert_eq!(foreign_action(&[player, video], true, false, above), Action::Raise);
+    }
+
+    #[test]
+    fn a_raise_that_did_not_stick_is_retried_a_few_times_then_left() {
+        assert!(!retry_wanted(false, 1), "nothing above: nothing to retry");
+        assert!(!retry_wanted(true, 0), "not raised yet: the normal path");
+        assert!(retry_wanted(true, 1) && retry_wanted(true, 2));
+        assert!(!retry_wanted(true, RAISE_TRIES), "the last try was made: no loop");
+        // while retrying, the action must not treat "above" as already seen
+        assert!(!was_above_for_action(true, 1));
+        assert!(was_above_for_action(true, RAISE_TRIES));
+        let (player, video) = (desk(7, true), desk(9, counts_as_ours(true, 9, 9)));
+        let stack = [player, video];
+        assert_eq!(foreign_action(&stack, true, false, was_above_for_action(true, 1)), Action::Raise);
+        assert_eq!(foreign_action(&stack, true, false, was_above_for_action(true, RAISE_TRIES)), Action::None);
     }
 
     #[test]

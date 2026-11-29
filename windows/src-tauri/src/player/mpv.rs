@@ -186,6 +186,14 @@ pub async fn video_seek(t: f64) {
     }
 }
 
+/// Saves the frame on screen (the picture only: no OSD, no subtitles) to `path` as it is named (PNG by its
+/// extension). Err with the reason when no video mpv runs or it has no picture.
+pub async fn video_screenshot(path: &Path) -> Result<(), String> {
+    let s = UnixStream::connect(video_socket_path()).await.map_err(|e| format!("no video mpv: {e}"))?;
+    let p = path.to_string_lossy().to_string();
+    query(s, &["screenshot-to-file", &p, "video"]).await.map(|_| ())
+}
+
 /// Waits until the video mpv stops showing a picture on its own (the stream failed, or it fell idle), or
 /// `still_wanted` says the video changed. True when it went away while still wanted.
 pub async fn video_gone(still_wanted: impl Fn() -> bool) -> bool {

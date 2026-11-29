@@ -2,6 +2,7 @@ use serde::Serialize;
 
 pub mod video;
 pub mod visibility;
+pub mod wallpaper;
 pub mod window;
 
 /// A monitor as the OS reports it: physical pixels, its scale factor, and

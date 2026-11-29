@@ -5044,6 +5044,17 @@
    "ru": "Текст песни",
    "id": "Lirik"
   },
+  "Video frame as wallpaper": {
+   "zh-Hans": "将视频画面设为壁纸",
+   "hi": "वीडियो फ़्रेम को वॉलपेपर बनाएँ",
+   "es": "Fotograma del video como fondo",
+   "ar": "تعيين إطار الفيديو كخلفية",
+   "fr": "Image de la vidéo en fond d'écran",
+   "bn": "ভিডিওর ফ্রেমকে ওয়ালপেপার করুন",
+   "pt-BR": "Quadro do vídeo como papel de parede",
+   "ru": "Кадр видео как обои",
+   "id": "Bingkai video sebagai wallpaper"
+  },
   "Full screen": {
    "zh-Hans": "全屏",
    "hi": "पूर्ण स्क्रीन",

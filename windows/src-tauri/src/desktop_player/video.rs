@@ -27,6 +27,19 @@ static DRIFT: AtomicU64 = AtomicU64::new(0x7FF8_0000_0000_0000);
 /// and reloaded where the song is, this many times per song.
 pub const RETRIES: u32 = 2;
 
+/// What `desktop_video` tells the page: whether a video shows, and whether that video carries the lyrics itself
+/// (a lyric video: the page then hides its own overlay).
+#[derive(serde::Serialize, Default, Clone, Copy, Debug, PartialEq)]
+pub struct Shown {
+    pub shown: bool,
+    pub lyrics: bool,
+}
+
+/// A video is playing now (its window shows under the desktop player): the wallpaper action needs its frame.
+pub fn is_active() -> bool {
+    ACTIVE.load(Ordering::SeqCst)
+}
+
 /// The song a video plays for, kept to reload it when its stream fails, and where the song was last seen.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone)]
@@ -103,7 +116,7 @@ pub fn fix(d: f64, smoothed: f64, want_s: f64) -> Fix {
 }
 
 /// Shows the song's music video, from where the song is (`position_s` when asked, plus the time it took
-/// while `playing`); false when there is none (or `title` is empty: the video stops). `length_s` is the
+/// while `playing`); `shown: false` when there is none (or `title` is empty: the video stops). `length_s` is the
 /// song's length (0 = unknown): a video that does not run on the song's timeline is not used.
 #[tauri::command]
 pub async fn desktop_video(
@@ -113,7 +126,7 @@ pub async fn desktop_video(
     length_s: f64,
     position_s: f64,
     playing: bool,
-) -> bool {
+) -> Shown {
     imp::play(app, title, artists, length_s, position_s, playing).await
 }
 
@@ -142,6 +155,9 @@ mod imp {
     use std::cell::RefCell;
     use tauri::{AppHandle, Emitter};
 
+    /// The player is raised over the video again this long after the video window was shown.
+    const RERAISE_MS: [u64; 3] = [150, 600, 1800];
+
     thread_local! {
         /// The video window (GTK: main thread only), made on first use and kept for the session.
         static WINDOW: RefCell<Option<gtk::Window>> = const { RefCell::new(None) };
@@ -169,7 +185,8 @@ mod imp {
         length_s: f64,
         position_s: f64,
         playing: bool,
-    ) -> bool {
+    ) -> Shown {
+        let none = Shown::default();
         let asked = std::time::Instant::now();
         let seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
         let current = move || SEQ.load(Ordering::SeqCst) == seq;
@@ -178,7 +195,7 @@ mod imp {
         show_window(&app, false);
         if title.trim().is_empty() {
             mpv::video_stop().await;
-            return false;
+            return none;
         }
         let length = if length_s.is_finite() { length_s.max(0.0) } else { 0.0 };
         let found = match videod::find(title.trim(), &artists, length, false).await {
@@ -189,13 +206,17 @@ mod imp {
             }
         };
         if !current() {
-            return false;
+            return none;
         }
         let Some(video) = found else {
             mpv::video_stop().await;
-            return false;
+            return none;
         };
-        let Some(wid) = window_xid(&app) else { return false };
+        let lyrics = video.lyrics;
+        let Some(wid) = window_xid(&app) else {
+            crate::log::line(format!("desktop video: {title}: no window for the video"));
+            return none;
+        };
         store(&OFFSET, video.offset);
         store(&DRIFT, f64::NAN);
         if let Ok(mut p) = PLAYING.lock() {
@@ -245,15 +266,15 @@ mod imp {
                     });
                 }
                 tauri::async_runtime::spawn(watch(app, seq));
-                true
+                Shown { shown: true, lyrics }
             }
-            Ok(()) => false,
+            Ok(()) => none,
             Err(e) => {
                 crate::log::line(format!("desktop video: {title}: {e}"));
                 if current() {
                     mpv::video_stop().await;
                 }
-                false
+                none
             }
         }
     }
@@ -397,6 +418,17 @@ mod imp {
                 if shown {
                     win.show();
                     crate::desktop_player::window::raise(&app2);
+                    // GNOME places a window that maps above the desktop-level ones, and not always before the
+                    // raise above lands: the player goes over the video again once it has settled (live, the
+                    // video sat over the menu and the bar until the next restack).
+                    for ms in RERAISE_MS {
+                        let app3 = app2.clone();
+                        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+                            if ACTIVE.load(Ordering::SeqCst) {
+                                crate::desktop_player::window::raise(&app3);
+                            }
+                        });
+                    }
                 } else {
                     win.hide();
                 }
@@ -414,8 +446,8 @@ mod imp {
         _length_s: f64,
         _position_s: f64,
         _playing: bool,
-    ) -> bool {
-        false
+    ) -> Shown {
+        Shown::default()
     }
     pub async fn pause(_paused: bool) {}
     pub async fn sync(_position_s: f64) {}

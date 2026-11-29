@@ -1420,6 +1420,11 @@ pub fn run() {
                     if argv.iter().any(|a| a == "--toggle") {
                         // `coucou --toggle` (bound to a keyboard shortcut) opens the island, or closes it if it is open.
                         let _ = app.emit_to(island::WINDOW_LABEL, "tray", "toggle".to_string());
+                    } else if argv.iter().any(|a| a == "--wallpaper-frame") {
+                        // `coucou --wallpaper-frame`: the desktop player's wallpaper-from-the-video action, without a click.
+                        tauri::async_runtime::spawn(async {
+                            desktop_player::wallpaper::run().await;
+                        });
                     } else if argv.iter().any(|a| a == "--player") {
                         // `coucou --player`: the music player (the same as the openPlayer shortcut).
                         let _ = app.emit_to(island::WINDOW_LABEL, "tray", "player".to_string());
@@ -1621,6 +1626,7 @@ pub fn run() {
             desktop_player::video::desktop_video,
             desktop_player::video::desktop_video_pause,
             desktop_player::video::desktop_video_sync,
+            desktop_player::wallpaper::desktop_wallpaper_from_frame,
             sounds::custom_sounds,
             sounds::custom_sound,
             sounds::reveal_sounds_folder,

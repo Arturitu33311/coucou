@@ -27,6 +27,9 @@ pub struct Video {
     /// False for a video about as long as the song, shown with offset 0 until `refine` measures it.
     #[serde(default = "yes")]
     pub measured: bool,
+    /// The video's title or channel says lyric: its picture already carries the words.
+    #[serde(default)]
+    pub lyrics: bool,
 }
 
 fn yes() -> bool {
@@ -59,6 +62,12 @@ pub fn video_of(answer: &Value) -> Result<Option<Video>, String> {
         None | Some(Value::Null) => Ok(None),
         Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|e| e.to_string()),
     }
+}
+
+/// Why a `find` answer has no video: "sin_resultados" (the search came back empty), "sin_candidatos" (results,
+/// none fits the song).
+pub fn reason_of(answer: &Value) -> &str {
+    answer.get("reason").and_then(Value::as_str).unwrap_or("sin_motivo")
 }
 
 /// `fresh`: the cached stream URL just failed, resolve a new one.
@@ -147,7 +156,7 @@ async fn ask(line: impl FnOnce(u64) -> String) -> Result<Value, String> {
         Ok(Err(_)) => Err("video resolver: no answer".into()),
         Err(_) => {
             WAITERS.lock().ok().map(|mut w| w.get_or_insert_with(HashMap::new).remove(&id));
-            Err("video resolver: too slow".into())
+            Err("timeout: video resolver too slow".into())
         }
     }
 }
@@ -155,7 +164,16 @@ async fn ask(line: impl FnOnce(u64) -> String) -> Result<Value, String> {
 /// The official music video of `title` by `artists` that runs on the song's timeline (`length_s`: the song's
 /// length, 0 = unknown), or None when there is none.
 pub async fn find(title: &str, artists: &[String], length_s: f64, fresh: bool) -> Result<Option<Video>, String> {
-    video_of(&ask(|id| request_line(id, title, artists, length_s, fresh)).await?)
+    let answer = ask(|id| request_line(id, title, artists, length_s, fresh)).await?;
+    let video = video_of(&answer)?;
+    match &video {
+        None => crate::log::line(format!("desktop video: {title}: no video ({})", reason_of(&answer))),
+        Some(v) => crate::log::line(format!(
+            "desktop video: {title}: picked {} (lyric video: {}, offset {:.1} s)",
+            v.id, v.lyrics, v.offset
+        )),
+    }
+    Ok(video)
 }
 
 /// The measured offset of a video found with `measured: false`; None when it does not line up.
@@ -173,12 +191,16 @@ mod tests {
         assert_eq!(id, 3);
         assert_eq!(
             video_of(&a.unwrap()),
-            Ok(Some(Video { id: "abc".into(), url: "https://x".into(), offset: 22.6, measured: true }))
+            Ok(Some(Video { id: "abc".into(), url: "https://x".into(), offset: 22.6, measured: true, lyrics: false }))
         );
         let (_, a) = parse_answer(r#"{"id": 6, "video": {"id": "h", "url": "u", "offset": 0.0, "measured": false}}"#).unwrap();
         assert!(!video_of(&a.unwrap()).unwrap().unwrap().measured);
-        let (_, a) = parse_answer(r#"{"id": 4, "video": null}"#).unwrap();
-        assert_eq!(video_of(&a.unwrap()), Ok(None));
+        let (_, a) = parse_answer(r#"{"id": 4, "video": null, "reason": "sin_resultados"}"#).unwrap();
+        let a = a.unwrap();
+        assert_eq!(video_of(&a), Ok(None));
+        assert_eq!(reason_of(&a), "sin_resultados");
+        let (_, a) = parse_answer(r#"{"id": 7, "video": {"id": "l", "url": "u", "lyrics": true}}"#).unwrap();
+        assert!(video_of(&a.unwrap()).unwrap().unwrap().lyrics);
         assert_eq!(parse_answer(r#"{"id": 5, "error": "boom"}"#), Some((5, Err("boom".into()))));
         assert_eq!(parse_answer(r#"{"id": 0, "ready": true}"#), None, "the greeting answers nobody");
         assert_eq!(parse_answer("not json"), None);

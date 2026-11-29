@@ -70,9 +70,10 @@ export function progressTimerWanted(status: string | null | undefined, hidden: b
   return status === "Playing" && !hidden;
 }
 
-/** The line being sung shows when there is one and the lyrics button is on. */
-export function lyricShown(text: string, enabled: boolean): boolean {
-  return enabled && text !== "";
+/** The line being sung shows when there is one and the lyrics button is on, unless the video behind already
+ *  carries the lyrics (a lyric video: ours would print them twice). */
+export function lyricShown(text: string, enabled: boolean, videoHasLyrics = false): boolean {
+  return enabled && text !== "" && !videoHasLyrics;
 }
 
 /**

@@ -242,6 +242,9 @@ test("progress timer only while playing and seen; lyric line follows its button"
   assert.equal(progressTimerWanted(undefined, false), false);
   assert.equal(lyricShown("la la", true), true);
   assert.equal(lyricShown("la la", false), false);
+  // a lyric video carries the words itself: ours stay hidden (the button is left as the user set it)
+  assert.equal(lyricShown("la la", true, true), false);
+  assert.equal(lyricShown("la la", true, false), true, "a video without lyrics keeps the overlay");
   assert.equal(lyricShown("", true), false);
 });
 

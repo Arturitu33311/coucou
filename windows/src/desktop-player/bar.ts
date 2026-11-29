@@ -64,6 +64,12 @@ export function buildPlayerBar(container: HTMLElement, onLyrics: () => void): Pl
       <span class="dp-bar-sub">Coucou</span>
     </div>
     <div class="dp-bar-actions">
+      <button type="button" class="dp-bar-btn dp-btn-wallpaper">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="14" rx="2"></rect>
+          <path d="M8 21h8M12 18v3"></path>
+        </svg>
+      </button>
       <button type="button" class="dp-bar-btn dp-btn-lyrics" aria-pressed="true">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <path d="M4 6h16M4 12h10M4 18h13"></path>
@@ -76,6 +82,7 @@ export function buildPlayerBar(container: HTMLElement, onLyrics: () => void): Pl
   const playBtn = container.querySelector<HTMLButtonElement>(".dp-bar-play-btn")!;
   const nextBtn = container.querySelector<HTMLButtonElement>(".dp-btn-next")!;
   const lyricsBtn = container.querySelector<HTMLButtonElement>(".dp-btn-lyrics")!;
+  const wallpaperBtn = container.querySelector<HTMLButtonElement>(".dp-btn-wallpaper")!;
   const coverEl = container.querySelector<HTMLElement>(".dp-bar-cover")!;
   const titleEl = container.querySelector<HTMLElement>(".dp-bar-title")!;
   const timeEl = container.querySelector<HTMLElement>(".dp-bar-time")!;
@@ -92,6 +99,12 @@ export function buildPlayerBar(container: HTMLElement, onLyrics: () => void): Pl
   playBtn.addEventListener("click", () => void Bridge.musicControl("playpause"));
   nextBtn.addEventListener("click", () => void Bridge.musicControl("next"));
   lyricsBtn.addEventListener("click", () => onLyrics());
+  // the video's frame on screen as the desktop background; with no video Rust logs why and nothing changes
+  wallpaperBtn.addEventListener("click", () => {
+    void Bridge.desktopWallpaperFromFrame().then((r) => {
+      if (!r?.ok) void Bridge.log(`desktop player: wallpaper from the video: ${r?.reason ?? "no answer"}`);
+    });
+  });
 
   trackEl.addEventListener("click", (e) => {
     if (!currentTrack || currentTrack.lengthMs <= 0) return;
@@ -164,6 +177,8 @@ export function buildPlayerBar(container: HTMLElement, onLyrics: () => void): Pl
     nextBtn.setAttribute("aria-label", t("Next"));
     lyricsBtn.setAttribute("aria-label", t("Lyrics"));
     lyricsBtn.title = t("Lyrics");
+    wallpaperBtn.setAttribute("aria-label", t("Video frame as wallpaper"));
+    wallpaperBtn.title = t("Video frame as wallpaper");
     setTrack(currentTrack, currentArt, currentSource);
   }
   relabel();
