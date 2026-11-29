@@ -266,6 +266,12 @@ mod imp {
                     });
                 }
                 lyrics = lyrics || mpv::video_has_subs().await;
+                crate::log::line(format!(
+                    "desktop video: {title}: lyric={} (metadata: {}, subtitle track: {})",
+                    if lyrics { "si" } else { "no" },
+                    if video.lyrics { "si" } else { "no" },
+                    if lyrics && !video.lyrics { "si" } else { "no" }
+                ));
                 tauri::async_runtime::spawn(watch(app, seq));
                 Shown { shown: true, lyrics }
             }

@@ -245,7 +245,9 @@ test("progress timer only while playing and seen; lyric line follows its button"
   // a lyric video carries the words itself: ours stay hidden (the button is left as the user set it)
   assert.equal(lyricShown("la la", true, true, true), false, "full screen over a video with lyrics: ours go");
   assert.equal(lyricShown("la la", true, true, false), true, "windowed: ours stay (low on the picture)");
-  assert.equal(lyricShown("la la", true, true, true, "bottom"), true, "forced bottom shows them");
+  assert.equal(lyricShown("la la", true, true, true, "bottom"), false, "bottom over a lyric video: ours go, not lowered");
+  assert.equal(lyricShown("la la", true, false, true, "bottom"), true, "bottom over a plain video shows them");
+  assert.equal(lyricShown("la la", true, true, true, "top"), true, "forced top shows them");
   assert.equal(lyricShown("la la", true, false, false, "off"), false, "off hides them");
   assert.equal(lyricPlace("auto", false, true), "bottom");
   assert.equal(lyricPlace("auto", true, false), "");
@@ -522,6 +524,39 @@ test("rereadWanted: once per song, only for an unmatched song with no cover of i
 // ── Background video ──────────────────────────────────────────────────────────
 
 const { videoKeyOf } = await import("../src/desktop-player/logic.ts");
+
+const { coverAnimShown, coverAnimMoving, nextIsDj } = await import("../src/desktop-player/logic.ts");
+const { barHeights } = await import("../src/desktop-player/aura.ts");
+const { fadeFrom } = await import("../src/desktop-player/mix.ts");
+
+test("coverAnimShown: only with no video (none found, or switched off), never while one is looked for", () => {
+  assert.equal(coverAnimShown(true, true, "none", true), true);
+  assert.equal(coverAnimShown(true, true, "pending", true), false);
+  assert.equal(coverAnimShown(true, true, "shown", true), false);
+  assert.equal(coverAnimShown(true, true, "shown", false), true, "videos switched off");
+  assert.equal(coverAnimShown(true, false, "none", true), false, "no cover to animate");
+  assert.equal(coverAnimShown(false, true, "none", true), false, "nothing playing");
+});
+
+test("coverAnimMoving: a timer only while shown, playing, seen and motion is wanted", () => {
+  assert.equal(coverAnimMoving(true, true, false, false), true);
+  assert.equal(coverAnimMoving(false, true, false, false), false);
+  assert.equal(coverAnimMoving(true, false, false, false), false);
+  assert.equal(coverAnimMoving(true, true, true, false), false);
+  assert.equal(coverAnimMoving(true, true, false, true), false);
+});
+
+test("DJ mode: next, the saved crossfade and the visualizer's bars", () => {
+  assert.equal(nextIsDj(true, 2, "mpv"), true);
+  assert.equal(nextIsDj(true, 0, "mpv"), false);
+  assert.equal(nextIsDj(false, 2, "mpv"), false);
+  assert.equal(nextIsDj(true, 2, "spotify"), false);
+  assert.equal(fadeFrom("8"), 8);
+  assert.equal(fadeFrom(null), 6);
+  assert.equal(fadeFrom("99"), 6);
+  assert.deepEqual(barHeights([255, 255, 0, 0], 2), [1, 0]);
+  assert.deepEqual(barHeights([], 2), [0, 0]);
+});
 
 test("videoKeyOf: one video per song, whatever player or length reports it", () => {
   const a = { title: "Houdini", artists: ["Dua Lipa"], player: "sonora", lengthMs: 0 };

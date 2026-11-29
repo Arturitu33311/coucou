@@ -79,10 +79,12 @@ export function lyricsPosOf(v: unknown): LyricsPos {
 
 /** The line being sung shows when there is one and the lyrics button is on. In full screen, a video that already
  *  carries the lyrics (a lyric video, burned-in karaoke, a subtitle track) takes ours away entirely (`auto`);
- *  `off` always hides them, `top` / `bottom` always show them. */
+ *  `off` always hides them, `bottom` hides them too over such a video, `top` shows them. */
 export function lyricShown(text: string, enabled: boolean, videoHasLyrics = false, immersive = false, pos: LyricsPos = "auto"): boolean {
   if (!enabled || text === "" || pos === "off") return false;
-  return !(pos === "auto" && immersive && videoHasLyrics);
+  // a video with its own words on the picture always takes ours away: full screen in auto, and `bottom` (no lowering)
+  if (videoHasLyrics && ((pos === "auto" && immersive) || pos === "bottom")) return false;
+  return true;
 }
 
 /** Where the line sits: "top" / "bottom" when forced; in a window over a video that carries its own lyrics it
@@ -104,6 +106,25 @@ export class SongLists {
     this.key = key;
     return true;
   }
+}
+
+/** The song's video: being looked for, on screen, or there is none. */
+export type VideoState = "pending" | "shown" | "none";
+
+/** The animated cover stands in for the video: when the song has none, or the user switched videos off.
+ *  Not while one is still being looked for, and never without a cover to animate. */
+export function coverAnimShown(hasSong: boolean, hasArt: boolean, video: VideoState, videoEnabled: boolean): boolean {
+  return hasSong && hasArt && (!videoEnabled || video === "none");
+}
+
+/** It moves (a timer runs) only while it is on screen, the song plays and the user did not ask for less motion. */
+export function coverAnimMoving(shown: boolean, playing: boolean, hidden: boolean, reducedMotion: boolean): boolean {
+  return shown && playing && !hidden && !reducedMotion;
+}
+
+/** The bar's "next" belongs to DJ mode when it has a queued song and it is its mpv that plays. */
+export function nextIsDj(enabled: boolean, queued: number, player: string): boolean {
+  return enabled && queued > 0 && playerSource(player) === "ytmusic";
 }
 
 /** The song a background video is asked for: its title and artists only, so a player switch or a length

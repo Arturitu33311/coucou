@@ -35,10 +35,15 @@ NOT_THE_VIDEO = [
 ]
 # A lyric video already carries the words on screen (the page then hides its own lyrics): the channel's real video
 # is preferred, a lyric one stands in when it is all there is.
-LYRIC_WORDS = ["lyric", "lyrics", "letra", "letras", "con letra", "traducida", "subtitulado", "karaoke", "sub espanol"]
+LYRIC_WORDS = ["lyric", "lyrics", "letra", "letras", "con letra", "traducida", "subtitulado", "karaoke", "karaokecentral", "sing along",
+              "instrumental con letra", "letra oficial", "sub espanol"]
+# These say "the words are on the picture" even when the song's own title carries them (a played "X (Karaoke)"), and
+# in the channel's NAME as a substring ("KaraokeCentral", "SingKing Karaoke", "LyricsHD").
+BURNED_WORDS = ["karaoke", "sing along", "instrumental con letra"]
+BURNED_CHANNEL = ("karaoke", "lyrics")
 # Audio-only stills, covers and visualizers: also last resort.
 WEAK_WORDS = ["audio", "cover", "visualizer", "visualiser"]
-PICKS_VERSION = "v2|"  # cache key prefix: a change of the scoring drops what older versions remembered
+PICKS_VERSION = "v3|"  # cache key prefix: a change of the scoring drops what older versions remembered
 SAME_LENGTH_S = 5      # this close to the song's length: same timeline, offset 0
 MAX_INTRO_S = 120      # a longer official video is lined up by its audio, up to this much extra
 MIN_CORR = 0.40        # the alignment's band correlation must reach this (true pairs 0.59-0.99, other songs <= 0.25)
@@ -83,7 +88,10 @@ def artist_hit(r, wanted, loose=False):
 def is_lyric(r, own=""):
     """The title or the channel says it is a lyric video (the words are on the picture). Burned-in subtitles
     without that word cannot be told from the metadata."""
-    text = norm(r.get("title")) + " | " + " ".join(norm(a.get("name")) for a in r.get("artists") or [])
+    chans = " ".join(norm(a.get("name")) for a in r.get("artists") or [])
+    text = norm(r.get("title")) + " | " + chans
+    if any(w in chans.replace(" ", "") for w in BURNED_CHANNEL) or any(has_words(w, text.replace("|", " ")) for w in BURNED_WORDS):
+        return True
     return any(has_words(w, text.replace("|", " ")) and not has_words(w, own) for w in LYRIC_WORDS)
 
 
@@ -300,6 +308,10 @@ def selftest_pick():
     # 6 s short, 377 s too long, "Live" another cut, another channel not the artist's
     assert got == ["vevo", "mv", "letra", "lyric", "aud"], got
     assert is_lyric(res[0]) and is_lyric(res[4]) and not is_lyric(res[1]) and not is_lyric(res[0], "peliculiando lyric video")
+    # burned-in karaoke: the title or the channel NAME (substring), even when the played title carries the word
+    assert is_lyric({"title": "Houdini (Karaoke Version)", "artists": []}, "houdini karaoke version")
+    assert is_lyric({"title": "Houdini", "artists": [{"name": "KaraokeCentral"}]}) and is_lyric({"title": "x", "artists": [{"name": "SingKing Karaoke"}]})
+    assert is_lyric({"title": "Houdini", "artists": [{"name": "LyricsHD"}]}) and not is_lyric({"title": "Houdini", "artists": [{"name": "Dua Lipa"}]})
     assert [x["videoId"] for _, x in candidates(res, "peliculiando", ["Fuerza Regida"], 209)][:1] == ["vevo"]
     # loose: another type and a longer cut are tried only on the second pass
     odd = [r("odd", 360, "1M", ty="MUSIC_VIDEO_TYPE_ATV")]
