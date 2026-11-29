@@ -170,6 +170,15 @@ pub async fn video_time() -> Option<f64> {
     query(s, &["get_property", "time-pos"]).await.ok()?.as_f64()
 }
 
+/// The video carries a subtitle track of its own (the page then drops its lyrics in full screen).
+pub async fn video_has_subs() -> bool {
+    let Ok(s) = UnixStream::connect(video_socket_path()).await else { return false };
+    match query(s, &["get_property", "track-list"]).await {
+        Ok(v) => v.as_array().is_some_and(|a| a.iter().any(|t| t["type"] == "sub")),
+        Err(_) => false,
+    }
+}
+
 /// Plays the video at `speed` (1 = normal): small drifts are closed this way, without a visible jump.
 pub async fn video_speed(speed: f64) {
     if let Ok(s) = UnixStream::connect(video_socket_path()).await {

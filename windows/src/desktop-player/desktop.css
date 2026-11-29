@@ -283,6 +283,31 @@ html.has-video #dp .dp-halo {
 .dp-lyric.on {
   opacity: 1;
 }
+/* Over a video that carries its own lyrics (or forced "bottom"): the bottom edge, with margin and a hard shadow
+   so it reads on any picture. "top" sits under the clock's row. */
+#dp[data-lyr="bottom"] .dp-lyric {
+  left: 160px;
+  width: 1600px;
+  top: auto;
+  bottom: 44px;
+  font-size: 30px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.95), 0 0 10px rgba(0, 0, 0, 0.9), 0 0 28px rgba(0, 0, 0, 0.85);
+}
+#dp[data-lyr="top"] .dp-lyric {
+  left: 160px;
+  width: 1600px;
+  top: 40px;
+  font-size: 30px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.95), 0 0 10px rgba(0, 0, 0, 0.9), 0 0 28px rgba(0, 0, 0, 0.85);
+}
+/* the small corner clock is a full-screen thing only (immersive.css shows it) */
+.dp-miniclock {
+  display: none;
+}
 
 /* ── Liquid glass (the mockup's classes, verbatim) ─────────────────────────── */
 

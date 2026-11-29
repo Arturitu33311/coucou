@@ -41,6 +41,10 @@ pub struct Settings {
     /// "any", "original" or "latin".
     #[serde(default = "default_lyrics_language")]
     pub music_lyrics_language: String,
+    /// Where the desktop player puts its own lyrics: "auto" (full screen: hidden when the video already carries
+    /// them; windowed: low on the picture), "top", "bottom" or "off".
+    #[serde(default = "default_desktop_lyrics_pos")]
+    pub desktop_lyrics_pos: String,
     /// Keep the Music pill on the last track after the player closes (the GNOME
     /// extension's "Always ON"). Off: the pill goes, and the minimised island with it.
     #[serde(default = "default_true")]
@@ -282,6 +286,10 @@ fn default_lyrics_language() -> String {
     "any".to_string()
 }
 
+fn default_desktop_lyrics_pos() -> String {
+    "auto".to_string()
+}
+
 fn default_model() -> String {
     crate::claude::DEFAULT_MODEL.to_string()
 }
@@ -315,6 +323,7 @@ impl Default for Settings {
             music_online: false,
             music_visualizer: default_visualizer(),
             music_lyrics_language: default_lyrics_language(),
+            desktop_lyrics_pos: default_desktop_lyrics_pos(),
             music_keep: true,
             music_scroll: default_scroll(),
             hover_open_delay: default_hover_delay(),
@@ -636,6 +645,7 @@ mod tests {
   "musicOnline": true,
   "musicVisualizer": "beat",
   "musicLyricsLanguage": "latin",
+  "desktopLyricsPos": "auto",
   "musicKeep": false,
   "musicScroll": "volume",
   "hoverOpenDelay": 1.5,
@@ -1177,6 +1187,7 @@ mod tests {
                 "musicOnline",
                 "musicVisualizer",
                 "musicLyricsLanguage",
+                "desktopLyricsPos",
                 "musicKeep",
                 "musicScroll",
                 "hoverOpenDelay",

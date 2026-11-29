@@ -70,10 +70,26 @@ export function progressTimerWanted(status: string | null | undefined, hidden: b
   return status === "Playing" && !hidden;
 }
 
-/** The line being sung shows when there is one and the lyrics button is on, unless the video behind already
- *  carries the lyrics (a lyric video: ours would print them twice). */
-export function lyricShown(text: string, enabled: boolean, videoHasLyrics = false): boolean {
-  return enabled && text !== "" && !videoHasLyrics;
+export type LyricsPos = "auto" | "top" | "bottom" | "off";
+
+/** The setting as one of its values (anything else = auto). */
+export function lyricsPosOf(v: unknown): LyricsPos {
+  return v === "top" || v === "bottom" || v === "off" ? v : "auto";
+}
+
+/** The line being sung shows when there is one and the lyrics button is on. In full screen, a video that already
+ *  carries the lyrics (a lyric video, burned-in karaoke, a subtitle track) takes ours away entirely (`auto`);
+ *  `off` always hides them, `top` / `bottom` always show them. */
+export function lyricShown(text: string, enabled: boolean, videoHasLyrics = false, immersive = false, pos: LyricsPos = "auto"): boolean {
+  if (!enabled || text === "" || pos === "off") return false;
+  return !(pos === "auto" && immersive && videoHasLyrics);
+}
+
+/** Where the line sits: "top" / "bottom" when forced; in a window over a video that carries its own lyrics it
+ *  drops to the bottom edge (out of the way of the burned-in ones); otherwise the page's own place (""). */
+export function lyricPlace(pos: LyricsPos, immersive: boolean, videoHasLyrics: boolean): "" | "top" | "bottom" {
+  if (pos === "top" || pos === "bottom") return pos;
+  return !immersive && videoHasLyrics ? "bottom" : "";
 }
 
 /**

@@ -35,7 +35,7 @@ NOT_THE_VIDEO = [
 ]
 # A lyric video already carries the words on screen (the page then hides its own lyrics): the channel's real video
 # is preferred, a lyric one stands in when it is all there is.
-LYRIC_WORDS = ["lyric", "lyrics", "letra", "letras", "con letra", "traducida", "subtitulado", "sub espanol"]
+LYRIC_WORDS = ["lyric", "lyrics", "letra", "letras", "con letra", "traducida", "subtitulado", "karaoke", "sub espanol"]
 # Audio-only stills, covers and visualizers: also last resort.
 WEAK_WORDS = ["audio", "cover", "visualizer", "visualiser"]
 PICKS_VERSION = "v2|"  # cache key prefix: a change of the scoring drops what older versions remembered

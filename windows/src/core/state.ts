@@ -216,6 +216,8 @@ export interface Settings {
   musicVisualizer: "off" | "wave" | "beat" | "realtime";
   /** Script to prefer when lrclib has several versions of a song. */
   musicLyricsLanguage: "any" | "original" | "latin";
+  /** The desktop player's own lyrics: "auto" (full screen: hidden when the video carries them; windowed: low), or forced. */
+  desktopLyricsPos: "auto" | "top" | "bottom" | "off";
   /** Keep the pill (and the minimised island) on the last track after the player closes. */
   musicKeep: boolean;
   /** What the wheel does over the minimised pill. */
@@ -339,6 +341,7 @@ export const DEFAULT_SETTINGS: Settings = {
   musicOnline: false,
   musicVisualizer: "realtime",
   musicLyricsLanguage: "any",
+  desktopLyricsPos: "auto",
   musicKeep: true,
   musicScroll: "track",
   hoverOpenDelay: 0.9,

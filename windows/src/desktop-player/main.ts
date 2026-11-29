@@ -28,7 +28,7 @@ import { AlbumSource, buildFlow, fetchArtistAlbums, flowArtist, type FlowView } 
 import { buildSearch, QueryGate, type SearchView } from "./search";
 import { buildPlayerBar, type PlayerBarView } from "./bar";
 import { Feedback } from "./feedback";
-import { lyricShown, playedMatch, playerSource, progressTimerWanted, rereadWanted, SongLists, sourceLabel, videoKeyOf } from "./logic";
+import { lyricPlace, lyricShown, lyricsPosOf, playedMatch, playerSource, progressTimerWanted, rereadWanted, SongLists, sourceLabel, videoKeyOf } from "./logic";
 import type { PlayerItem } from "../core/player";
 import { has3d } from "./tilt";
 import { buildImmersive, type ImmersiveView } from "./immersive";
@@ -78,6 +78,8 @@ clockCanvas.className = "dp-clock";
 clockCanvas.setAttribute("role", "img");
 time.append(date, clockCanvas);
 const gauge = buildGauge();
+const miniClock = div("dp-miniclock");
+miniClock.setAttribute("aria-hidden", "true");
 const lyric = div("dp-lyric");
 lyric.setAttribute("aria-live", "off");
 /** The same lyrics in full screen, word by word (kinetic.ts). */
@@ -95,6 +97,8 @@ let immersiveView: ImmersiveView | null = null;
 const albumSource = new AlbumSource(fetchArtistAlbums);
 /** Whether the line being sung is shown (the bar's lyrics button). */
 let lyricsOn = true;
+/** Settings → desktopLyricsPos: where (or whether) the player prints its own lyrics. */
+let lyricsPos = lyricsPosOf(null);
 
 function buildPanels() {
   const feedback = new Feedback();
@@ -119,6 +123,7 @@ function buildPanels() {
     isPlaying: () => track?.status === "Playing",
     hasTrack: () => !!track,
     log: (m) => void Bridge.log(m),
+    onChange: () => paintLyric(),
   });
   barView.root.querySelector(".dp-bar-actions")?.prepend(immersiveView.button);
 }
@@ -131,7 +136,7 @@ function relabelPanels() {
   immersiveView?.relabel();
 }
 
-stage.append(halo, time, gauge.root, ...slots, lyric, kinetic.root);
+stage.append(halo, time, gauge.root, ...slots, lyric, kinetic.root, miniClock);
 root.append(scene, art, wash, floor, stage, edge);
 
 const clock = new Clock(clockCanvas, CLOCK_GLYPH_H);
@@ -502,6 +507,7 @@ function paintScene() {
 }
 
 function paintClock(now = new Date()) {
+  miniClock.textContent = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   const text = clockText(now);
   clock.draw(text, colors.clock, (window.devicePixelRatio || 1) * stageScale);
   clockCanvas.setAttribute("aria-label", text);
@@ -562,7 +568,9 @@ function paintLyric() {
     shownLine = text;
     if (text) lyric.textContent = text;
   }
-  const lyricsShown = lyricShown(text, lyricsOn, videoHasLyrics);
+  const full = root.classList.contains("immersive");
+  const lyricsShown = lyricShown(text, lyricsOn, videoHasLyrics, full, lyricsPos);
+  root.dataset.lyr = lyricPlace(lyricsPos, full, videoHasLyrics);
   lyric.classList.toggle("on", lyricsShown);
   kinetic.show(text, nextText, lineMs);
   kinetic.setOn(lyricsShown);
@@ -653,6 +661,7 @@ async function main() {
   const boot = await Bridge.boot();
   setLanguage(resolveLanguage(boot?.settings.language, systemLanguages()));
   musicOnline = !!boot?.settings.musicOnline;
+  lyricsPos = lyricsPosOf(boot?.settings.desktopLyricsPos);
   // in the user's language from the start (the labels are relabelled on each change)
   buildPanels();
   updatePanels();
@@ -662,6 +671,8 @@ async function main() {
     setLanguage(resolveLanguage(s.language, systemLanguages()));
     const wasOnline = musicOnline;
     musicOnline = !!s.musicOnline;
+    lyricsPos = lyricsPosOf(s.desktopLyricsPos);
+    paintLyric();
     if (!wasOnline && musicOnline && track && !lyrics) void loadLyrics(trackKey);
     if (wasOnline && !musicOnline) {
       lyrics = null;

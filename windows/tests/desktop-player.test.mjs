@@ -169,7 +169,7 @@ const { AlbumSource, FLOW_SCALE, firstArtist } = await import("../src/desktop-pl
 const { coverflowTransform } = await import("../src/views/coverflow.ts");
 const notch = await import("../src/views/player.ts");
 const { firstSelection, DEBOUNCE_MS } = await import("../src/desktop-player/search.ts");
-const { progressTimerWanted, lyricShown, SongLists } = await import("../src/desktop-player/logic.ts");
+const { progressTimerWanted, lyricShown, lyricPlace, lyricsPosOf, SongLists } = await import("../src/desktop-player/logic.ts");
 const { Feedback } = await import("../src/desktop-player/feedback.ts");
 const { internals } = await import("./tauri.mjs");
 
@@ -243,7 +243,14 @@ test("progress timer only while playing and seen; lyric line follows its button"
   assert.equal(lyricShown("la la", true), true);
   assert.equal(lyricShown("la la", false), false);
   // a lyric video carries the words itself: ours stay hidden (the button is left as the user set it)
-  assert.equal(lyricShown("la la", true, true), false);
+  assert.equal(lyricShown("la la", true, true, true), false, "full screen over a video with lyrics: ours go");
+  assert.equal(lyricShown("la la", true, true, false), true, "windowed: ours stay (low on the picture)");
+  assert.equal(lyricShown("la la", true, true, true, "bottom"), true, "forced bottom shows them");
+  assert.equal(lyricShown("la la", true, false, false, "off"), false, "off hides them");
+  assert.equal(lyricPlace("auto", false, true), "bottom");
+  assert.equal(lyricPlace("auto", true, false), "");
+  assert.equal(lyricPlace("top", false, false), "top");
+  assert.equal(lyricsPosOf("zzz"), "auto");
   assert.equal(lyricShown("la la", true, false), true, "a video without lyrics keeps the overlay");
   assert.equal(lyricShown("", true), false);
 });

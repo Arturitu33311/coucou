@@ -212,7 +212,7 @@ mod imp {
             mpv::video_stop().await;
             return none;
         };
-        let lyrics = video.lyrics;
+        let mut lyrics = video.lyrics;
         let Some(wid) = window_xid(&app) else {
             crate::log::line(format!("desktop video: {title}: no window for the video"));
             return none;
@@ -265,6 +265,7 @@ mod imp {
                         }
                     });
                 }
+                lyrics = lyrics || mpv::video_has_subs().await;
                 tauri::async_runtime::spawn(watch(app, seq));
                 Shown { shown: true, lyrics }
             }

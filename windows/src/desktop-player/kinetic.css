@@ -27,6 +27,15 @@
 #dp.immersive .dp-lyric {
   opacity: 0 !important;
 }
+/* forced placement (settings desktopLyricsPos): the block moves to the top or the bottom edge */
+#dp.immersive[data-lyr="top"] .dp-kinetic {
+  justify-content: flex-start;
+  padding-top: 110px;
+}
+#dp.immersive[data-lyr="bottom"] .dp-kinetic {
+  justify-content: flex-end;
+  padding-bottom: 90px;
+}
 
 .k-stage {
   position: relative;
@@ -41,12 +50,15 @@
   position: absolute;
   left: 0;
   right: 0;
-  font-size: 68px;
-  font-weight: 800;
-  line-height: 1.12;
-  letter-spacing: -0.01em;
+  /* a display face installed on the system, with fallbacks; the stage is 1080 tall and scaled to the window,
+     so this is 6.4 % of the screen's height at any size */
+  font-family: "AvantGarde LT Medium", "GE Inspira", "Intos Display", "Gelasio", "DejaVu Sans", sans-serif;
+  font-size: calc(1080px * 0.064);
+  font-weight: 400;
+  line-height: 1.14;
+  letter-spacing: 0;
   color: rgba(255, 255, 255, 0.45);
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9), 0 0 24px rgba(0, 0, 0, 0.7);
 }
 /* the old line leaves before the new one's words come in (kinetic.ts waits OUT_MS): no overlap */
 .k-line.out {
@@ -65,8 +77,9 @@
 .k-next {
   margin-top: 26px;
   max-width: 1400px;
-  font-size: 30px;
-  font-weight: 600;
+  font-family: "AvantGarde LT Medium", "GE Inspira", "Intos Display", "Gelasio", "DejaVu Sans", sans-serif;
+  font-size: calc(1080px * 0.028);
+  font-weight: 500;
   color: rgba(255, 255, 255, 0.36);
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
   opacity: 0;

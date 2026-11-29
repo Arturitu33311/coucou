@@ -182,6 +182,8 @@ export interface ImmersiveOptions {
   hasTrack(): boolean;
   /** Writes a line to Coucou's log (entering and leaving, for diagnosis). */
   log?(message: string): void;
+  /** Full screen was entered or left. */
+  onChange?(on: boolean): void;
 }
 
 export interface ImmersiveView {
@@ -222,6 +224,7 @@ export function buildImmersive(o: ImmersiveOptions): ImmersiveView {
       relabel();
       o.log?.(`desktop player: full screen ${on ? "on" : "off"} (${ctl.why})`);
       kept = 0;
+      o.onChange?.(on);
     },
   });
   /** Pointer moves that did not leave full screen since it was entered (logged once). */

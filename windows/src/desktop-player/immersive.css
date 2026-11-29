@@ -48,6 +48,20 @@
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6), 0 4px 40px rgba(0, 0, 0, 0.55);
 }
 
+/* the small HH:MM, top right, only in full screen (the big clock is gone then) */
+#dp.immersive .dp-miniclock {
+  display: block;
+  position: absolute;
+  top: 36px;
+  right: 56px;
+  font: 500 34px/1 "Inter", "DejaVu Sans", sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.55);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   #dp-recents,
   #dp-flow,
