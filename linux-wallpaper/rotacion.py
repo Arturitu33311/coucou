@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Fondos de Wallpaper Engine cuando no suena nada (GNOME sobre X11).
+
+Tras `idle_minutes` sin música pone un fondo como ventana de escritorio y lo cambia cada
+`rotate_minutes`; al sonar algo lo quita. Las listas son por perfil (/tmp/zorin-profile).
+Escenas: linux-wallpaperengine. Archivos de video: mpv.
+
+  rotacion.py            el servicio
+  rotacion.py list       fondos disponibles, con su id
+  rotacion.py next       pasa al siguiente
+  rotacion.py toggle     lo pone o lo quita ya, sin esperar
+"""
+import ctypes
+import fcntl
+import glob
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+STEAM = HOME / ".steam/debian-installation/steamapps"
+RAICES = [STEAM / "workshop/content/431960", STEAM / "common/wallpaper_engine/projects/defaultprojects"]
+ASSETS = STEAM / "common/wallpaper_engine/assets"
+MOTOR = HOME / "dev/linux-wallpaperengine/build/output/linux-wallpaperengine"
+CONFIG = HOME / ".config/coucou-wallpaper/rotacion.json"
+RUN = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+PIDFILE = RUN / "coucou-rotacion.pid"
+POR_DEFECTO = {"idle_minutes": 5, "rotate_minutes": 10, "fps": 30,
+               "profiles": {"daily": [], "work": [], "game": [], "school": []}}
+
+
+class Estado:
+    def __init__(self):
+        self.desde = None      # desde cuándo no suena nada
+        self.puesto = None     # cuándo se puso el fondo actual
+
+
+def decide(s, hay_musica, ahora, espera, rotar):
+    """"mostrar" (poner o cambiar), "quitar" o None."""
+    if hay_musica:
+        s.desde = None
+        if s.puesto is None:
+            return None
+        s.puesto = None
+        return "quitar"
+    if s.desde is None:
+        s.desde = ahora
+    vence = ahora - s.desde >= espera if s.puesto is None else ahora - s.puesto >= rotar
+    if not vence:
+        return None
+    s.puesto = ahora
+    return "mostrar"
+
+
+def suena(salida):
+    """`playerctl -a status -f '{{playerName}}\\t{{status}}'`. Los espejos del celular no cuentan."""
+    for linea in salida.splitlines():
+        nombre, _, estado = linea.partition("\t")
+        if estado.strip() == "Playing" and not nombre.startswith("kdeconnect"):
+            return True
+    return False
+
+
+def catalogo(raices):
+    """{id: (carpeta, tipo, título)} de las escenas y videos instalados."""
+    salida = {}
+    for raiz in raices:
+        for archivo in sorted(Path(raiz).glob("*/project.json")):
+            try:
+                datos = json.loads(archivo.read_text(encoding="utf-8-sig"))
+                tipo = str(datos.get("type", "")).lower()
+            except (OSError, ValueError, AttributeError):
+                continue
+            if tipo in ("scene", "video"):
+                salida[archivo.parent.name] = (str(archivo.parent), tipo, str(datos.get("title", "")))
+    return salida
+
+
+def lista(cfg, perfil, cat):
+    perfiles = cfg.get("profiles", {})
+    pedidos = perfiles[perfil] if perfil in perfiles else perfiles.get("daily", [])
+    if not pedidos:
+        return [carpeta for carpeta, _, _ in cat.values()]
+    salida = []
+    for p in pedidos:
+        if p in cat:
+            salida.append(cat[p][0])
+        else:
+            salida += sorted(f for f in glob.glob(os.path.expanduser(p)) if os.path.isfile(f))
+    return salida
+
+
+def siguiente(fondos, actual, rotos):
+    inicio = fondos.index(actual) + 1 if actual in fondos else 0
+    for i in range(len(fondos)):
+        candidato = fondos[(inicio + i) % len(fondos)]
+        if candidato not in rotos:
+            return candidato
+    return None
+
+
+# ── lo que toca el escritorio ──────────────────────────────────────────────────
+
+def sh(*args, timeout=5):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def log(texto):
+    print(time.strftime("%F %T"), texto, flush=True)
+
+
+def morir_con_el_padre():
+    ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+
+
+def lanzar(fondo, fps):
+    """Arranca el fondo y lo convierte en ventana de escritorio. Devuelve el proceso, o None si falló."""
+    if os.path.isdir(fondo):
+        cmd = [str(MOTOR), "--window", "0x0x%sx%s" % pantalla(), "--assets-dir", str(ASSETS),
+               "--silent", "--no-audio-processing", "--fps", str(fps), fondo]
+        cwd = str(MOTOR.parent)
+    else:
+        cmd = ["mpv", "--no-config", "--no-audio", "--loop-file=inf", "--hwdec=auto-safe", "--no-border",
+               "--panscan=1", "--load-scripts=no", "--geometry=%sx%s+0+0" % pantalla(), "--", fondo]
+        cwd = None
+    activa = sh("xdotool", "getactivewindow")
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         preexec_fn=morir_con_el_padre)
+    ventana = ""
+    limite = time.monotonic() + 20
+    while not ventana and p.poll() is None and time.monotonic() < limite:
+        # cuanto antes se la pille, menos se ve como ventana normal
+        ventana = (sh("xdotool", "search", "--onlyvisible", "--pid", str(p.pid)).split() or [""])[-1]
+        time.sleep(0.05)
+    if not ventana:
+        parar(p)
+        return None
+    sh("xdotool", "windowunmap", "--sync", ventana)
+    sh("xprop", "-id", ventana, "-f", "_NET_WM_WINDOW_TYPE", "32a",
+       "-set", "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP")
+    sh("xdotool", "windowmap", ventana)
+    if activa:
+        sh("xdotool", "windowactivate", activa)
+    time.sleep(3)  # las escenas que el motor no sabe leer mueren aquí
+    if p.poll() is not None:
+        return None
+    ordenar(ventana)
+    return p
+
+
+def ordenar(fondo):
+    """De abajo arriba: video de Coucou, el fondo, el reproductor de Coucou."""
+    sh("xdotool", "windowraise", fondo)
+    for reproductor in sh("xdotool", "search", "--onlyvisible", "--name", "^Coucou desktop$").split():
+        sh("xdotool", "windowraise", reproductor)
+
+
+def pantalla():
+    ancho, _, alto = sh("xdotool", "getdisplaygeometry").partition(" ")
+    return (ancho or "1920", alto or "1080")
+
+
+def parar(p):
+    if p is None or p.poll() is not None:
+        return
+    p.terminate()
+    try:
+        p.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        p.kill()
+
+
+def leer_config():
+    if not CONFIG.exists():
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG.write_text(json.dumps(POR_DEFECTO, indent=2) + "\n")
+    try:
+        return {**POR_DEFECTO, **json.loads(CONFIG.read_text())}
+    except (OSError, ValueError) as e:
+        log("config ilegible (%s): uso la de fábrica" % e)
+        return POR_DEFECTO
+
+
+def perfil():
+    try:
+        return Path("/tmp/zorin-profile").read_text().strip() or "daily"
+    except OSError:
+        return "daily"
+
+
+def servicio():
+    candado = open(RUN / "coucou-rotacion.lock", "w")
+    try:
+        fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit("ya está corriendo")
+    PIDFILE.write_text(str(os.getpid()))
+    orden = []
+    signal.signal(signal.SIGUSR1, lambda *_: orden.append("next"))
+    signal.signal(signal.SIGUSR2, lambda *_: orden.append("toggle"))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    s, proceso, actual, rotos, forzado = Estado(), None, None, set(), False
+    log("en marcha")
+    try:
+        while True:
+            cfg = leer_config()
+            ahora = time.monotonic()
+            musica = suena(sh("playerctl", "-a", "status", "-f", "{{playerName}}\t{{status}}"))
+            accion = None
+            pedido = orden.pop() if orden else None
+            if pedido == "toggle":
+                forzado = proceso is None
+                accion = "mostrar" if forzado else "quitar"
+                s.puesto = ahora if forzado else None
+                s.desde = None if not forzado else ahora
+            elif pedido == "next" and proceso is not None:
+                accion, s.puesto = "mostrar", ahora
+            elif not (forzado and proceso is not None and not musica):
+                accion = decide(s, musica, ahora, cfg["idle_minutes"] * 60, cfg["rotate_minutes"] * 60)
+            elif ahora - s.puesto >= cfg["rotate_minutes"] * 60:
+                accion, s.puesto = "mostrar", ahora
+            if musica:
+                forzado = False
+            # se cayó solo (al apagarse la pantalla el motor se cierra): se vuelve a poner
+            if accion is None and proceso is not None and proceso.poll() is not None:
+                accion, proceso = "mostrar", None
+
+            if accion == "quitar":
+                parar(proceso)
+                proceso = None
+                log("quitado")
+            elif accion == "mostrar":
+                fondos = lista(cfg, perfil(), catalogo(RAICES))
+                while True:
+                    elegido = siguiente(fondos, actual, rotos)
+                    if elegido is None:
+                        log("no hay fondos que funcionen para el perfil %s" % perfil())
+                        break
+                    nuevo = lanzar(elegido, cfg["fps"])
+                    actual = elegido
+                    if nuevo is not None:
+                        parar(proceso)  # el anterior se va cuando el nuevo ya se ve
+                        proceso = nuevo
+                        log("[%s] %s" % (perfil(), elegido))
+                        break
+                    rotos.add(elegido)
+                    log("no arranca, lo salto: %s" % elegido)
+            time.sleep(2)
+    finally:
+        parar(proceso)
+
+
+def main(argv):
+    if not argv:
+        servicio()
+    elif argv[0] == "list":
+        for ident, (_, tipo, titulo) in catalogo(RAICES).items():
+            print("%-24s %-6s %s" % (ident, tipo, titulo))
+    elif argv[0] in ("next", "toggle"):
+        try:
+            pid = int(PIDFILE.read_text())
+            os.kill(pid, signal.SIGUSR1 if argv[0] == "next" else signal.SIGUSR2)
+        except (OSError, ValueError):
+            sys.exit("el servicio no está corriendo")
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

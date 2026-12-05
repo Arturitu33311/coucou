@@ -1,0 +1,88 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import rotacion as r
+
+
+class Decide(unittest.TestCase):
+    def test_nada_hasta_cumplir_el_tiempo_sin_musica(self):
+        s = r.Estado()
+        self.assertEqual(r.decide(s, False, 0, 300, 600), None)
+        self.assertEqual(r.decide(s, False, 299, 300, 600), None)
+        self.assertEqual(r.decide(s, False, 300, 300, 600), "mostrar")
+
+    def test_la_musica_quita_el_fondo_y_reinicia_la_cuenta(self):
+        s = r.Estado()
+        r.decide(s, False, 0, 300, 600)
+        r.decide(s, False, 300, 300, 600)
+        self.assertEqual(r.decide(s, True, 310, 300, 600), "quitar")
+        self.assertEqual(r.decide(s, False, 320, 300, 600), None)
+        self.assertEqual(r.decide(s, False, 619, 300, 600), None)
+        self.assertEqual(r.decide(s, False, 620, 300, 600), "mostrar")
+
+    def test_rota_cada_intervalo(self):
+        s = r.Estado()
+        r.decide(s, False, 0, 300, 600)
+        r.decide(s, False, 300, 300, 600)
+        self.assertEqual(r.decide(s, False, 899, 300, 600), None)
+        self.assertEqual(r.decide(s, False, 900, 300, 600), "mostrar")
+
+    def test_con_musica_sin_fondo_no_hace_nada(self):
+        self.assertEqual(r.decide(r.Estado(), True, 1000, 300, 600), None)
+
+
+class Musica(unittest.TestCase):
+    def test_solo_cuenta_lo_que_suena_aqui(self):
+        self.assertTrue(r.suena("mpv\tPlaying\nfirefox\tPaused"))
+        self.assertFalse(r.suena("mpv\tPaused\nfirefox\tStopped"))
+        self.assertFalse(r.suena("kdeconnect.mpris_1\tPlaying"))
+        self.assertFalse(r.suena(""))
+
+
+class Listas(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.raiz = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    def fondo(self, nombre, tipo, titulo="t"):
+        d = self.raiz / nombre
+        d.mkdir()
+        (d / "project.json").write_text(json.dumps({"type": tipo, "title": titulo}), encoding="utf-8-sig")
+        return d
+
+    def test_catalogo_solo_escenas_y_videos_y_sin_los_rotos(self):
+        self.fondo("111", "Scene")
+        self.fondo("222", "video")
+        self.fondo("333", "web")
+        (self.raiz / "444").mkdir()
+        self.assertEqual(sorted(r.catalogo([self.raiz])), ["111", "222"])
+
+    def test_lista_del_perfil_acepta_ids_y_archivos(self):
+        a = self.fondo("111", "scene")
+        v = self.raiz / "mio.mp4"
+        v.write_bytes(b"x")
+        cat = r.catalogo([self.raiz])
+        cfg = {"profiles": {"daily": ["111"], "game": [str(self.raiz / "*.mp4"), "no-existe"]}}
+        self.assertEqual(r.lista(cfg, "daily", cat), [str(a)])
+        self.assertEqual(r.lista(cfg, "game", cat), [str(v)])
+
+    def test_perfil_sin_lista_usa_la_de_daily_y_vacia_usa_todo(self):
+        a = self.fondo("111", "scene")
+        cat = r.catalogo([self.raiz])
+        self.assertEqual(r.lista({"profiles": {"daily": ["111"]}}, "work", cat), [str(a)])
+        self.assertEqual(r.lista({"profiles": {"daily": []}}, "school", cat), [str(a)])
+
+    def test_siguiente_recorre_todo_y_salta_los_que_fallaron(self):
+        l = ["a", "b", "c"]
+        self.assertEqual(r.siguiente(l, None, set()), "a")
+        self.assertEqual(r.siguiente(l, "a", set()), "b")
+        self.assertEqual(r.siguiente(l, "c", set()), "a")
+        self.assertEqual(r.siguiente(l, "a", {"b"}), "c")
+        self.assertEqual(r.siguiente(l, "a", {"a", "b", "c"}), None)
+
+
+if __name__ == "__main__":
+    unittest.main()
