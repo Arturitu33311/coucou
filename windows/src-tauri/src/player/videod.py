@@ -14,6 +14,7 @@
 # video, in seconds: 0 for a video as long as the song; for a longer one (an intro of its own) it is measured by
 # lining up the two audio tracks, and a video that does not line up is not used.
 import array, json, math, operator, os, re, socket, subprocess, sys, threading, time, unicodedata
+import urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 _getaddrinfo = socket.getaddrinfo
@@ -359,6 +360,17 @@ def selftest_pick():
             return self.results if query.startswith("tema") else [mine]
     assert Flaky([r("omv", 100, "1K", "tema", "A")]).pick("tema", ["A"], 100)[0]["id"] == "omv"
     assert Flaky([]).pick("tema", ["A"], 100)[0]["id"] == "mio"
+    # words drawn on the picture: the sung line's own words, in three frames or more
+    lrc = "".join(f"[00:{10 + 5 * i:02d}.00] ya saben que los jefes {i}\n" for i in range(8)) + "[00:55.00] corto\n"
+    assert len(sample_lines(lrc)) == 8 and sample_lines("sin tiempos") == []
+    assert line_seen("Ya saben que los jefes me estiman", "YASABENQUEL") and not line_seen("Ya saben que de repente", "SABEN")
+    r2 = Fake([])
+    r2.stream = lambda vid: "url"
+    ask = {"video": "v", "title": "t", "artists": ["a"]}
+    assert r2.burned(ask, lambda u, s: "YA SABEN QUE LOS", lambda t, a: lrc) is True and r2.cache["burned"] == {"v": True}
+    assert r2.burned(dict(ask, video="limpio"), lambda u, s: "VEVO", lambda t, a: lrc) is False
+    assert r2.burned(dict(ask, video="negado"), lambda u, s: "", lambda t, a: lrc) is False and "negado" not in r2.cache["burned"]
+    assert r2.burned(dict(ask, video="sin"), lambda u, s: "x", lambda t, a: "") is None
     print("selftest: best official video first, lyric cuts last: ok")
 
 
@@ -387,6 +399,62 @@ def selftest():
     assert align(video, other, 40) is None, r
     print(f"selftest: unrelated   -> rejected  corr {r[1]:.2f} margin {r[2]:.2f}")
     print(f"selftest: ok ({time.time() - t0:.1f} s)")
+
+
+# ── words drawn on the picture ────────────────────────────────────────────────
+#
+# Many official videos animate the lyrics without saying so in their title: our overlay then doubles them. A few
+# frames taken where known synced lines are sung are read with OCR; the video carries the lyrics when the line's
+# own words show up in enough of them.
+
+BURNED_FRAMES = 8      # lines sampled across the song
+BURNED_HITS = 3        # frames that show their line's words: the video carries the lyrics
+BURNED_AFTER_S = 1.8   # into the line: animated words have appeared by then
+
+
+def sample_lines(lrc):
+    """[(time, text)] of up to BURNED_FRAMES lines of at least three words, spread over the synced lyrics."""
+    lines = [(int(m) * 60 + float(s), t.strip()) for m, s, t in re.findall(r"\[(\d+):(\d+(?:\.\d+)?)\]([^\n]*)", lrc or "")]
+    lines = [(t, text) for t, text in lines if len(norm(text).split()) >= 3]
+    if len(lines) <= BURNED_FRAMES:
+        return lines
+    return [lines[i * (len(lines) - 1) // (BURNED_FRAMES - 1)] for i in range(BURNED_FRAMES)]
+
+
+def line_seen(line, seen):
+    """At least two of the line's words (3+ letters) are in the text read off the frame; OCR glues words."""
+    glued = norm(seen).replace(" ", "")
+    return sum(1 for w in set(norm(line).split()) if len(w) > 2 and w in glued) >= 2
+
+
+def synced_lyrics(title, artists):
+    query = urllib.parse.urlencode({"track_name": title, "artist_name": artists[0] if artists else ""})
+    req = urllib.request.Request("https://lrclib.net/api/search?" + query, headers={"User-Agent": "coucou"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return next((h["syncedLyrics"] for h in json.load(r) if h.get("syncedLyrics")), "")
+
+
+def frame_reader():
+    """A function(url, seconds) -> the text on that frame, or None when the OCR packages are not installed."""
+    try:
+        import cv2
+        import numpy
+        from rapidocr_onnxruntime import RapidOCR
+    except ImportError:
+        return None
+    ocr = RapidOCR()
+
+    def read(url, seconds):
+        png = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{seconds:.2f}", "-i", url, "-frames:v", "1",
+                              "-vf", "scale=640:-1", "-f", "image2pipe", "-vcodec", "png", "-"],
+                             capture_output=True, timeout=60).stdout
+        img = cv2.imdecode(numpy.frombuffer(png, numpy.uint8), cv2.IMREAD_COLOR) if png else None
+        if img is None:
+            return ""
+        found, _ = ocr(img)
+        return " ".join(item[1] for item in found or [])
+
+    return read
 
 
 # ── yt-dlp / ytmusicapi ───────────────────────────────────────────────────────
@@ -566,11 +634,43 @@ class Resolver:
                 entry["offset"] = found["offset"] if found else 0.0
         return found["offset"] if found else None
 
+    def burned(self, req, read=None, lyrics=None):
+        """True or False: the video draws the song's lyrics on its picture; None when it cannot be told (no synced
+        lyrics, no OCR). Remembered per video."""
+        video, title, artists = req.get("video") or "", req.get("title") or "", req.get("artists") or []
+        with self.lock:
+            known = self.cache.setdefault("burned", {}).get(video)
+        if known is not None:
+            return known
+        lines = sample_lines((lyrics or synced_lyrics)(title, artists)) if video else []
+        if len(lines) < BURNED_HITS:
+            return None
+        read = read or frame_reader()
+        if read is None:
+            return None
+        url, hits, tried, unread = self.stream(video), 0, 0, 0
+        for i, (at, text) in enumerate(lines):
+            if hits >= BURNED_HITS or hits + len(lines) - i < BURNED_HITS:
+                break
+            seen = read(url, at + float(req.get("offset") or 0.0) + BURNED_AFTER_S)
+            tried += 1
+            unread += not seen
+            hits += line_seen(text, seen)
+        found = hits >= BURNED_HITS
+        # frames that gave nothing at all may be a refused stream: only a "yes" or a mostly read "no" is kept
+        if found or unread < tried:
+            with self.lock:
+                self.cache["burned"][video] = found
+        return found
+
     def answer(self, req):
         """(the video with its stream URL or None, why not)."""
         found, reason = self.pick(req.get("title") or "", req.get("artists") or [], req.get("length") or 0)
         if not found:
             return None, reason
+        with self.lock:
+            if self.cache.get("burned", {}).get(found["id"]):
+                found = dict(found, lyrics=True)
         if req.get("fresh"):
             # the cached URL just failed in mpv (YouTube answers the odd stream URL with 403): a new one
             with self.lock:
@@ -609,6 +709,8 @@ def main():
         try:
             if req.get("op") == "refine":
                 reply({"id": req.get("id"), "offset": r.refine(req)})
+            elif req.get("op") == "burned":
+                reply({"id": req.get("id"), "burned": r.burned(req)})
             else:
                 video, reason = r.answer(req)
                 reply({"id": req.get("id"), "video": video, "reason": reason})

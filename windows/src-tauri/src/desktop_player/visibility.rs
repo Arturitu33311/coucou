@@ -59,7 +59,7 @@ pub fn set_video_xid(xid: u32) {
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn video_xid() -> u32 {
+pub(crate) fn video_xid() -> u32 {
     VIDEO_XID.load(Ordering::Relaxed)
 }
 

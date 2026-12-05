@@ -77,13 +77,12 @@ export function lyricsPosOf(v: unknown): LyricsPos {
   return v === "top" || v === "bottom" || v === "off" ? v : "auto";
 }
 
-/** The line being sung shows when there is one and the lyrics button is on. In full screen, a video that already
- *  carries the lyrics (a lyric video, burned-in karaoke, a subtitle track) takes ours away entirely (`auto`);
- *  `off` always hides them, `bottom` hides them too over such a video, `top` shows them. */
-export function lyricShown(text: string, enabled: boolean, videoHasLyrics = false, immersive = false, pos: LyricsPos = "auto"): boolean {
+/** The line being sung shows when there is one and the lyrics button is on. A video that already carries the
+ *  lyrics (a lyric video, burned-in karaoke, a subtitle track, words animated into the picture) takes ours away,
+ *  windowed or full screen; `off` always hides them, `top` shows them anyway. */
+export function lyricShown(text: string, enabled: boolean, videoHasLyrics = false, _immersive = false, pos: LyricsPos = "auto"): boolean {
   if (!enabled || text === "" || pos === "off") return false;
-  // a video with its own words on the picture always takes ours away: full screen in auto, and `bottom` (no lowering)
-  if (videoHasLyrics && ((pos === "auto" && immersive) || pos === "bottom")) return false;
+  if (videoHasLyrics && pos !== "top") return false;
   return true;
 }
 

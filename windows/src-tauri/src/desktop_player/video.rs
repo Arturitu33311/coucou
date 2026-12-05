@@ -60,6 +60,7 @@ static PLAYING: std::sync::Mutex<Option<Playing>> = std::sync::Mutex::new(None);
 
 /// Told to the page when the video went away on its own (the stream failed): it shows its scene again.
 pub const GONE_EVENT: &str = "desktop-video-gone";
+const LYRICS_EVENT: &str = "desktop-video-lyrics";
 /// Told to the page when a dropped video is playing again: it lets it show through.
 pub const BACK_EVENT: &str = "desktop-video-back";
 
@@ -266,6 +267,21 @@ mod imp {
                     });
                 }
                 lyrics = lyrics || mpv::video_has_subs().await;
+                if !lyrics {
+                    // words animated into the picture say nothing in the title: read a few frames, tell the page
+                    let (t, a, id, off) = (title.trim().to_string(), artists.clone(), video.id.clone(), video.offset);
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        match videod::burned(&t, &a, off, &id).await {
+                            Ok(true) if current() => {
+                                crate::log::line(format!("desktop video: {t}: the picture carries the lyrics"));
+                                let _ = app.emit(LYRICS_EVENT, ());
+                            }
+                            Ok(_) => {}
+                            Err(e) => crate::log::line(format!("desktop video: {t}: lyrics on the picture: {e}")),
+                        }
+                    });
+                }
                 crate::log::line(format!(
                     "desktop video: {title}: lyric={} (metadata: {}, subtitle track: {})",
                     if lyrics { "si" } else { "no" },

@@ -177,6 +177,17 @@ pub async fn find(title: &str, artists: &[String], length_s: f64, fresh: bool) -
 }
 
 /// The measured offset of a video found with `measured: false`; None when it does not line up.
+/// Whether the video draws the song's lyrics on its picture (read off a few frames); false when it cannot be told.
+pub async fn burned(title: &str, artists: &[String], offset_s: f64, video_id: &str) -> Result<bool, String> {
+    let answer = ask(|id| burned_line(id, title, artists, offset_s, video_id)).await?;
+    Ok(answer.get("burned").and_then(Value::as_bool).unwrap_or(false))
+}
+
+pub fn burned_line(id: u64, title: &str, artists: &[String], offset_s: f64, video_id: &str) -> String {
+    serde_json::json!({"id": id, "op": "burned", "title": title, "artists": artists, "offset": offset_s, "video": video_id})
+        .to_string()
+}
+
 pub async fn refine(title: &str, artists: &[String], length_s: f64, video_id: &str) -> Result<Option<f64>, String> {
     Ok(ask(|id| refine_line(id, title, artists, length_s, video_id)).await?.get("offset").and_then(Value::as_f64))
 }

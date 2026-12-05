@@ -651,6 +651,12 @@ async function main() {
     setVideoLyrics(false, "");
     syncVideoTimer();
   });
+  // read off the picture a few seconds in: this video draws the words itself
+  void onEvent("desktop-video-lyrics", () => {
+    if (!track || !root.classList.contains("has-video")) return;
+    pickedLyrics = true;
+    setVideoLyrics(true, track.title);
+  });
   // the dropped stream was resolved again and plays where the song is
   void onEvent("desktop-video-back", () => {
     if (!track) return;

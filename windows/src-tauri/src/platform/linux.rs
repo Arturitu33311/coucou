@@ -1259,6 +1259,15 @@ mod zone_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_video_over_the_player_is_noticed() {
+        let line = "_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x2e00024, 0x2e00186, 0x2a00003";
+        assert!(super::video_covers(line, 0x2e00024, 0x2e00186));
+        assert!(!super::video_covers(line, 0x2e00186, 0x2e00024));
+        assert!(!super::video_covers(line, 0x2e00024, 0x999));
+        assert!(!super::video_covers("", 1, 2));
+    }
+
     use super::*;
 
     #[test]
@@ -1477,9 +1486,34 @@ pub fn prepare_desktop_player(win: &WebviewWindow) -> bool {
 /// Raises the desktop player over the other desktop-level windows (a wallpaper
 /// app's); normal windows stay above it. Main thread.
 pub fn raise_desktop_player(win: &WebviewWindow) {
-    if let Ok(gw) = win.gtk_window() {
-        raise_x11(&gw);
-    }
+    let Ok(gw) = win.gtk_window() else { return };
+    let Some(xid) = x11_id(&gw) else { return };
+    std::thread::spawn(move || {
+        let id = xid.to_string();
+        let _ = xdotool(&["windowraise", &id]);
+        // Live: GNOME can ignore the raise and leave our video over the player until it is mapped again.
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let video = u64::from(crate::desktop_player::visibility::video_xid());
+        let covered = || {
+            let out = Command::new("xprop").args(["-root", "_NET_CLIENT_LIST_STACKING"]).stdin(std::process::Stdio::null()).output();
+            out.map(|o| video_covers(&String::from_utf8_lossy(&o.stdout), xid, video)).unwrap_or(false)
+        };
+        if video != 0 && covered() {
+            crate::log::line("desktop player: the raise did not take, mapping the player again");
+            let _ = xdotool(&["windowunmap", "--sync", &id]);
+            let _ = xdotool(&["windowmap", "--sync", &id]);
+        }
+    });
+}
+
+/// `stacking` is xprop's _NET_CLIENT_LIST_STACKING line, bottom first: whether `video` sits over `player`.
+fn video_covers(stacking: &str, player: u64, video: u64) -> bool {
+    let order: Vec<u64> = stacking
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter_map(|w| w.strip_prefix("0x").and_then(|h| u64::from_str_radix(h, 16).ok()))
+        .collect();
+    let at = |id| order.iter().position(|w| *w == id);
+    matches!((at(player), at(video)), (Some(p), Some(v)) if v > p)
 }
 
 fn raise_x11(gw: &impl IsA<gtk::Widget>) {

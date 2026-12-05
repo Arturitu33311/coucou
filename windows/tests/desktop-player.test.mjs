@@ -244,7 +244,7 @@ test("progress timer only while playing and seen; lyric line follows its button"
   assert.equal(lyricShown("la la", false), false);
   // a lyric video carries the words itself: ours stay hidden (the button is left as the user set it)
   assert.equal(lyricShown("la la", true, true, true), false, "full screen over a video with lyrics: ours go");
-  assert.equal(lyricShown("la la", true, true, false), true, "windowed: ours stay (low on the picture)");
+  assert.equal(lyricShown("la la", true, true, false), false, "windowed too: never doubled over the video's own");
   assert.equal(lyricShown("la la", true, true, true, "bottom"), false, "bottom over a lyric video: ours go, not lowered");
   assert.equal(lyricShown("la la", true, false, true, "bottom"), true, "bottom over a plain video shows them");
   assert.equal(lyricShown("la la", true, true, true, "top"), true, "forced top shows them");

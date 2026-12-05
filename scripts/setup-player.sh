@@ -47,7 +47,7 @@ echo "   yt-dlp $("$BIN/yt-dlp" --version)"
 
 echo "== YT Music helper (ytmusicapi)"
 [ -x "$VENV/bin/python3" ] || python3 -m venv "$VENV"
-"$VENV/bin/pip" install -q --upgrade pip ytmusicapi
+"$VENV/bin/pip" install -q --upgrade pip ytmusicapi rapidocr_onnxruntime
 echo "   ytmusicapi $("$VENV/bin/python3" -c 'import ytmusicapi; print(ytmusicapi.__version__)')"
 
 echo "== spotifyd"
