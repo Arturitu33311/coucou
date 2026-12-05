@@ -157,6 +157,11 @@ def sin_foco(ventana):
     x.XCloseDisplay(d)
 
 
+def a_la_vista(ventana):
+    """Si hay que devolverle el foco: activar una ventana minimizada la volveria a abrir."""
+    return bool(ventana) and "_NET_WM_STATE_HIDDEN" not in sh("xprop", "-id", ventana, "_NET_WM_STATE")
+
+
 def lanzar(fondo, fps):
     """Arranca el fondo y lo convierte en ventana de escritorio. Devuelve el proceso, o None si falló."""
     if os.path.isdir(fondo):
@@ -168,6 +173,8 @@ def lanzar(fondo, fps):
                "--panscan=1", "--load-scripts=no", "--geometry=%sx%s+0+0" % pantalla(), "--", fondo]
         cwd = None
     activa = sh("xdotool", "getactivewindow")
+    if not a_la_vista(activa):
+        activa = ""
     p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          preexec_fn=morir_con_el_padre)
     ventana = ""

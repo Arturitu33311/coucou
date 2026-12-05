@@ -82,6 +82,15 @@ class Noche(unittest.TestCase):
         self.assertEqual(r.modo(cfg, "daily", 23), "daily")
 
 
+class DevolverFoco(unittest.TestCase):
+    def test_no_se_reactiva_una_ventana_minimizada(self):
+        with unittest.mock.patch.object(r, "sh", lambda *a, **k: "_NET_WM_STATE(ATOM) = _NET_WM_STATE_HIDDEN"):
+            self.assertFalse(r.a_la_vista("7"))
+        with unittest.mock.patch.object(r, "sh", lambda *a, **k: "_NET_WM_STATE(ATOM) = _NET_WM_STATE_FOCUSED"):
+            self.assertTrue(r.a_la_vista("7"))
+            self.assertFalse(r.a_la_vista(""))
+
+
 class ReponerOrden(unittest.TestCase):
     def test_si_subir_no_basta_se_remapea_el_fondo_y_despues_el_reproductor(self):
         hechos = []
