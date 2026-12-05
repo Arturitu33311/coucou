@@ -285,14 +285,6 @@ mod imp {
                         }
                     });
                 }
-                crate::log::line(format!("desktop video: {t}: the picture carries the lyrics"));
-                                let _ = app.emit(LYRICS_EVENT, ());
-                            }
-                            Ok(_) => {}
-                            Err(e) => crate::log::line(format!("desktop video: {t}: lyrics on the picture: {e}")),
-                        }
-                    });
-                }
                 crate::log::line(format!(
                     "desktop video: {title}: lyric={} (metadata: {}, subtitle track: {})",
                     if lyrics { "si" } else { "no" },
