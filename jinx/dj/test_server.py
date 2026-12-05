@@ -44,6 +44,36 @@ class Modelo(unittest.TestCase):
                 s.parse_model(crudo, s.clean_request(PEDIDO))
 
 
+class Cadena(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+
+    def dj(self, *asks):
+        return s.Dj(Path(self.d.name), [("m%d" % i, a) for i, a in enumerate(asks)], lambda t: b"x", daily_cap=0)
+
+    def test_pasa_al_siguiente_si_uno_falla_o_contesta_basura(self):
+        usados = []
+        def caido(p):
+            usados.append(1)
+            raise OSError("429")
+        def basura(p):
+            usados.append(2)
+            return "pensando..."
+        def bueno(p):
+            usados.append(3)
+            return respuesta([{"title": "A", "artist": "B"}])
+        def de_pago(p):
+            usados.append(4)
+        bloque = self.dj(caido, basura, bueno, de_pago).block(PEDIDO)
+        self.assertEqual(bloque["tracks"], [{"title": "A", "artist": "B"}])
+        self.assertEqual(usados, [1, 2, 3], "el de pago ni se llama")
+
+    def test_si_todos_fallan_es_error(self):
+        with self.assertRaises(ValueError):
+            self.dj(lambda p: "x", lambda p: "y").block(PEDIDO)
+
+
 class Voz(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()

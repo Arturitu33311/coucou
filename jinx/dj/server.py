@@ -26,7 +26,10 @@ from pathlib import Path
 
 VOICE_ID = "smfxcYtxs2hlvFrxbKIg"  # Jinx
 TTS_MODEL = "eleven_v4_turbo"
-LLM_MODEL = os.environ.get("DJ_MODEL", "anthropic/claude-haiku-5.5")
+# The order the owner asked for: free models, then the server's own Claude Code, then the cheapest paid model.
+FREE_MODELS = os.environ.get("DJ_FREE_MODELS", "particle-ai/particle-1:free,baidu/ernie-5.5-flash-preview:free").split(",")
+PAID_MODEL = os.environ.get("DJ_PAID_MODEL", "anthropic/claude-haiku-5.5")  # empty: never pay
+CLAUDE_BIN = "/home/alan/.local/bin/claude"
 DAILY_CAP = int(os.environ.get("DJ_DAILY_CHARS", "6000"))
 SECRETS_BIN = "/home/alan/.hermes/hermes-agent/venv/bin/hermes-secrets"
 ACTIVITIES = ("class", "study", "code", "game", "free")
@@ -106,7 +109,8 @@ def parse_model(raw: str, req: dict) -> tuple[str, list[dict]]:
 class Dj:
     def __init__(self, state: Path, ask, tts, daily_cap: int = DAILY_CAP,
                  today=lambda: datetime.date.today().isoformat()):
-        self.state, self.ask, self.tts, self.cap, self.today = Path(state), ask, tts, daily_cap, today
+        self.state, self.tts, self.cap, self.today = Path(state), tts, daily_cap, today
+        self.askers = ask if isinstance(ask, list) else [("model", ask)]  # [(name, function)], tried in order
         (self.state / "audio").mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.Lock()
 
@@ -141,9 +145,19 @@ class Dj:
         tmp.replace(self.audio_path(digest))
         return digest
 
+    def pick(self, req: dict) -> tuple[str, list[dict]]:
+        for name, ask in self.askers:
+            try:
+                picked = parse_model(ask(req) or "", req)
+                print("dj: picked by %s" % name, file=sys.stderr)
+                return picked
+            except Exception as e:  # noqa: BLE001
+                print("dj: %s failed: %s" % (name, str(e)[:100]), file=sys.stderr)
+        raise ValueError("no model could pick")
+
     def block(self, body) -> dict:
         req = clean_request(body)
-        intro, tracks = parse_model(self.ask(req), req)
+        intro, tracks = self.pick(req)
         digest = self.speak(intro)
         self._remember(req, tracks)
         return {"intro_text": re.sub(r"\[[a-z ,'-]{1,40}\]\s*", "", intro),
@@ -222,20 +236,33 @@ def secret(name: str) -> str:
     return out
 
 
-def _post(url: str, headers: dict, body: dict) -> bytes:
+def _post(url: str, headers: dict, body: dict, timeout: int = 45) -> bytes:
     req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", **headers})
-    with urllib.request.urlopen(req, timeout=45) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 
-def openrouter(key: str):
+def openrouter(key: str, model: str, max_tokens: int, timeout: int):
     def ask(req: dict) -> str:
         answer = _post("https://openrouter.ai/api/v1/chat/completions", {"Authorization": "Bearer " + key}, {
-            "model": LLM_MODEL, "max_tokens": 900, "temperature": 0.9, "response_format": {"type": "json_object"},
+            "model": model, "max_tokens": max_tokens, "temperature": 0.9, "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": PERSONA},
-                         {"role": "user", "content": json.dumps(req, ensure_ascii=False)}]})
+                         {"role": "user", "content": json.dumps(req, ensure_ascii=False)}]}, timeout)
         return json.loads(answer)["choices"][0]["message"]["content"]
+    return ask
+
+
+def claude_code(workdir: Path, timeout: int = 40):
+    """The server's signed-in Claude Code, with no tools, settings or MCP servers: it only writes the answer."""
+    def ask(req: dict) -> str:
+        done = subprocess.run(
+            [CLAUDE_BIN, "-p", "--model", "haiku", "--output-format", "text", "--system-prompt", PERSONA,
+             "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", ""],
+            input=json.dumps(req, ensure_ascii=False), capture_output=True, text=True, timeout=timeout, cwd=workdir)
+        if done.returncode != 0:
+            raise RuntimeError("claude: " + (done.stderr or done.stdout).strip()[-100:])
+        return done.stdout
     return ask
 
 
@@ -251,7 +278,13 @@ def elevenlabs(key: str):
 
 def main() -> None:
     state = Path(os.environ.get("DJ_STATE", Path.home() / ".local/share/jinx-dj"))
-    dj = Dj(state, openrouter(secret("OPENROUTER_API_KEY")), elevenlabs(secret("ELEVENLABS_API_KEY")))
+    key = secret("OPENROUTER_API_KEY")
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    askers = [(m, openrouter(key, m, 4000, 25)) for m in FREE_MODELS if m]  # free ones think before answering
+    askers.append(("claude-code", claude_code(state)))
+    if PAID_MODEL:
+        askers.append((PAID_MODEL, openrouter(key, PAID_MODEL, 900, 20)))
+    dj = Dj(state, askers, elevenlabs(secret("ELEVENLABS_API_KEY")))
     port = int(os.environ.get("DJ_PORT", "8940"))
     print("jinx-dj on 127.0.0.1:%d" % port, flush=True)
     make_server(("127.0.0.1", port), dj, secret("JINX_DJ_TOKEN")).serve_forever()
