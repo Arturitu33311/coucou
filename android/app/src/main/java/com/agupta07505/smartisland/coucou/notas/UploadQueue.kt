@@ -91,6 +91,9 @@ class UploadQueue(
 
     private fun drainSession(dir: File, sid: String, onProgress: () -> Unit): Boolean {
         var todo = true
+        // Looked at before listing: only a session already closed here is known to have all its segments in [files].
+        // One that closes during the uploads waits for the next round, or its last segment would be deleted unsent.
+        val estabaCerrada = cerrada(dir)
         val files = dir.listFiles().orEmpty()
         for (f in files.filter { it.name.endsWith(".m4a") }.sortedBy { it.name }) {
             val parsed = parseChunk(f.name)
@@ -111,7 +114,9 @@ class UploadQueue(
             if (code == 200 || rechazo(code)) { m.delete(); onProgress() } else todo = false
         }
         // .activa: the recorder is still writing here, do not close the session under it
-        if (File(dir, TERMINAR).exists() && !File(dir, ACTIVA).exists()) {
+        if (!estabaCerrada) {
+            if (cerrada(dir)) todo = false
+        } else {
             val code = withRetry { uploader.terminar(sid) }
             if (code != 200 && !rechazo(code)) return false
             if (dir.listFiles().orEmpty().any { it.name.endsWith(RECHAZADO) }) File(dir, TERMINAR).delete()
@@ -120,6 +125,8 @@ class UploadQueue(
         }
         return todo
     }
+
+    private fun cerrada(dir: File) = File(dir, TERMINAR).exists() && !File(dir, ACTIVA).exists()
 
     /** First success (HTTP 200 or a session id), else the last answer. Throws SinRed if the server never answered. */
     private fun <T> withRetry(call: () -> T?): T? {

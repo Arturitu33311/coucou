@@ -19,7 +19,7 @@ class NotasApi(private val base: String = BASE, private val esperaMs: Int = 8000
             // the list may hold plain names or objects carrying a name
             when (val v = arr.get(i)) {
                 is String -> v
-                is JSONObject -> v.optString("nombre", v.optString("materia", "")).ifBlank { null }
+                is JSONObject -> texto(v, "nombre") ?: texto(v, "materia")
                 else -> null
             }
         }
@@ -27,9 +27,8 @@ class NotasApi(private val base: String = BASE, private val esperaMs: Int = 8000
 
     fun claseAhora(): ClaseAhora? {
         val o = JSONObject(getText("$base/api/clase-ahora"))
-        val m = o.optString("materia", "")
-        if (o.isNull("materia") || m.isBlank()) return null
-        return ClaseAhora(m, o.optString("fin").ifBlank { null }, o.optString("salon").ifBlank { null })
+        val m = texto(o, "materia") ?: return null
+        return ClaseAhora(m, texto(o, "fin"), texto(o, "salon"))
     }
 
     /** The latest recordings and how the server did with each. */
@@ -84,6 +83,10 @@ class NotasApi(private val base: String = BASE, private val esperaMs: Int = 8000
     }
 
     companion object {
+        /** A field's text, or null when it is missing, blank or JSON null (Android's optString gives "null" for that). */
+        fun texto(o: JSONObject, clave: String): String? =
+            if (o.isNull(clave)) null else o.optString(clave).ifBlank { null }
+
         fun leerSesiones(json: String): List<SesionInfo> {
             val arr = org.json.JSONArray(json)
             return (0 until arr.length()).map { i ->
