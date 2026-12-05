@@ -41,6 +41,18 @@ class Musica(unittest.TestCase):
         self.assertFalse(r.suena(""))
 
 
+class Archivos(unittest.TestCase):
+    def test_no_sigue_enlaces_ni_vacia_el_destino(self):
+        with tempfile.TemporaryDirectory() as d:
+            ajeno = Path(d) / "ajeno"
+            ajeno.write_text("intacto")
+            enlace = Path(d) / "coucou-rotacion.lock"
+            enlace.symlink_to(ajeno)
+            with self.assertRaises(OSError):
+                r.abrir_propio(enlace)
+            self.assertEqual(ajeno.read_text(), "intacto")
+
+
 class Listas(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

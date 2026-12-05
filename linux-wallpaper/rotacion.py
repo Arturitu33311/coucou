@@ -27,8 +27,10 @@ RAICES = [STEAM / "workshop/content/431960", STEAM / "common/wallpaper_engine/pr
 ASSETS = STEAM / "common/wallpaper_engine/assets"
 MOTOR = HOME / "dev/linux-wallpaperengine/build/output/linux-wallpaperengine"
 CONFIG = HOME / ".config/coucou-wallpaper/rotacion.json"
-RUN = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+# nunca /tmp: otro usuario podría dejar ahí un enlace con nuestro nombre
+RUN = Path(os.environ.get("XDG_RUNTIME_DIR") or HOME / ".cache/coucou-wallpaper")
 PIDFILE = RUN / "coucou-rotacion.pid"
+LOCKFILE = RUN / "coucou-rotacion.lock"
 POR_DEFECTO = {"idle_minutes": 5, "rotate_minutes": 10, "fps": 30,
                "profiles": {"daily": [], "work": [], "game": [], "school": []}}
 
@@ -195,13 +197,21 @@ def perfil():
         return "daily"
 
 
+def abrir_propio(ruta):
+    """Abre para escribir sin seguir enlaces y sin vaciar lo que haya."""
+    ruta.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return os.fdopen(os.open(ruta, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), "w")
+
+
 def servicio():
-    candado = open(RUN / "coucou-rotacion.lock", "w")
+    candado = abrir_propio(LOCKFILE)
     try:
         fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         sys.exit("ya está corriendo")
-    PIDFILE.write_text(str(os.getpid()))
+    with abrir_propio(PIDFILE) as f:
+        f.truncate()
+        f.write(str(os.getpid()))
     orden = []
     signal.signal(signal.SIGUSR1, lambda *_: orden.append("next"))
     signal.signal(signal.SIGUSR2, lambda *_: orden.append("toggle"))
