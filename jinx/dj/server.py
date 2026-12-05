@@ -39,6 +39,9 @@ DAILY_CAP = int(os.environ.get("DJ_DAILY_CHARS", "6000"))
 SECRETS_BIN = "/home/alan/.hermes/hermes-agent/venv/bin/hermes-secrets"
 ACTIVITIES = ("class", "study", "code", "game", "free")
 MAX_BODY = 64 * 1024
+CONTEXT_TTL_S = 180  # the PC repeats what is being played every minute
+NIGHT_STYLE = ("de noche: canciones tristes o nostálgicas, del ambiente de The One That Got Away, "
+               "Love Me Not o Tu Boda")
 MAX_RECENT = 120  # heard or already proposed lately: none of them comes back
 MAX_INTRO = 260
 
@@ -49,6 +52,9 @@ Reglas:
 - 8 canciones reales que existan en YouTube Music, con su título y artista exactos. Mezcla cosas de sus gustos con
   descubrimientos cercanos. No repitas "recent" ni pongas nada de "skipped" ni de esos mismos artistas saltados.
 - Si hay "request", manda sobre todo lo demás.
+- "playing" es el juego que tiene abierto en la PC y "style" el ambiente que quiere (por el juego o por la hora):
+  respétalo, con canciones de sus gustos que encajen y parecidas. Sin "style" pero con "playing", deduce el
+  ambiente por el juego. Las canciones que "style" menciona son ejemplos del ambiente, no una lista fija.
 - activity: class = en clase, tranquilo y sin sobresaltos; study y code = para concentrarse; game = con energía.
 - intro: 1 o 2 frases, máximo 200 caracteres, que presenten la tanda; nombra como mucho la primera canción.
   Puedes poner una etiqueta de actuación en inglés entre corchetes al inicio, como [warmly] o [excited].
@@ -142,6 +148,7 @@ class Dj:
         self.askers = ask if isinstance(ask, list) else [("model", ask)]  # [(name, function)], tried in order
         self.free, self.budget = set(), FREE_BUDGET_S  # names that share the time budget
         self.resting = {}  # free model -> when to try it again
+        self.context, self.context_until = {}, 0.0  # the game open on the PC
         (self.state / "audio").mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.Lock()
 
@@ -194,8 +201,22 @@ class Dj:
                       file=sys.stderr, flush=True)
         raise ValueError("no model could pick")
 
+    def set_context(self, body) -> None:
+        """What the PC says is being played; an empty game clears it."""
+        if not isinstance(body, dict) or not isinstance(body.get("game"), str):
+            raise ValueError("game must be a text")
+        game = _text(body.get("game"), 80)
+        self.context = {"playing": game, "style": _text(body.get("style"), 300)} if game else {}
+        self.context_until = time.monotonic() + CONTEXT_TTL_S
+
+    def in_context(self, req: dict) -> dict:
+        game = self.context if time.monotonic() < self.context_until else {}
+        if game:
+            return {**req, "activity": "game", **{k: v for k, v in game.items() if v}}
+        return {**req, "style": NIGHT_STYLE} if req["hour"] >= 20 or req["hour"] < 6 else req
+
     def block(self, body) -> dict:
-        req = clean_request(body)
+        req = self.in_context(clean_request(body))
         intro, tracks = self.pick(req)
         digest = self.speak(intro)
         self._remember(req, tracks)
@@ -241,7 +262,7 @@ def make_server(address, dj: Dj, token: str) -> ThreadingHTTPServer:
         def do_POST(self):
             if not self.allowed():
                 return self.error(401, "token")
-            if self.path != "/block":
+            if self.path not in ("/block", "/context"):
                 return self.error(404, "not found")
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -251,6 +272,9 @@ def make_server(address, dj: Dj, token: str) -> ThreadingHTTPServer:
                         self.rfile.read(min(length, 4 * MAX_BODY))
                     return self.error(400, "size")
                 body = json.loads(self.rfile.read(length))
+                if self.path == "/context":
+                    dj.set_context(body)
+                    return self.reply(200, b"{}", "application/json")
                 clean_request(body)
             except ValueError as e:
                 return self.error(400, str(e)[:100])

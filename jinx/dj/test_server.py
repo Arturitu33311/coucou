@@ -108,6 +108,50 @@ class Cadena(unittest.TestCase):
             self.dj(lambda p: "x", lambda p: "y").block(PEDIDO)
 
 
+class Ambiente(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+        self.vistos = []
+        def ask(req):
+            self.vistos.append(req)
+            return respuesta([{"title": "A", "artist": "B"}])
+        self.dj = s.Dj(Path(self.d.name), ask, lambda t: b"x", daily_cap=0)
+
+    def pedido(self, **cambios):
+        self.dj.block({**PEDIDO, "request": "", "activity": "free", "hour": 15, **cambios})
+        return self.vistos[-1]
+
+    def test_el_juego_de_la_pc_manda_actividad_y_estilo(self):
+        self.dj.set_context({"game": "Late Night Drive", "style": "tristes"})
+        r = self.pedido()
+        self.assertEqual((r["activity"], r["playing"], r["style"]), ("game", "Late Night Drive", "tristes"))
+
+    def test_juego_sin_estilo_lo_deduce_el_modelo_y_no_le_pone_el_de_noche(self):
+        self.dj.set_context({"game": "Algo Raro"})
+        r = self.pedido(hour=23)
+        self.assertEqual(r["playing"], "Algo Raro")
+        self.assertNotIn("style", r)
+
+    def test_de_noche_sin_juego_van_las_tristes(self):
+        self.assertEqual(self.pedido(hour=23)["style"], s.NIGHT_STYLE)
+        self.assertEqual(self.pedido(hour=3)["style"], s.NIGHT_STYLE)
+        self.assertNotIn("style", self.pedido(hour=15))
+
+    def test_se_borra_al_cerrar_el_juego_y_caduca_solo(self):
+        self.dj.set_context({"game": "Minecraft", "style": "x"})
+        self.dj.set_context({"game": ""})
+        self.assertNotIn("playing", self.pedido())
+        self.dj.set_context({"game": "Minecraft", "style": "x"})
+        self.dj.context_until = 0
+        self.assertNotIn("playing", self.pedido())
+
+    def test_contexto_basura(self):
+        for malo in ([], {"game": 5}, None):
+            with self.assertRaises(ValueError):
+                self.dj.set_context(malo)
+
+
 class Voz(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
@@ -162,6 +206,11 @@ class Http(unittest.TestCase):
         self.assertEqual(codigo, 200)
         bloque = json.loads(cuerpo)
         self.assertEqual(self.pedir(bloque["audio_url"]), (200, b"ID3xx"))
+
+    def test_contexto(self):
+        self.assertEqual(self.pedir("/context", b'{"game": "Minecraft"}')[0], 200)
+        self.assertEqual(self.pedir("/context", b"[]")[0], 400)
+        self.assertEqual(self.pedir("/context", b"{}", token="mal")[0], 401)
 
     def test_errores(self):
         self.assertEqual(self.pedir("/block", b"{}", token="mal")[0], 401)
