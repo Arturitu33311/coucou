@@ -53,6 +53,19 @@ class Archivos(unittest.TestCase):
             self.assertEqual(ajeno.read_text(), "intacto")
 
 
+class Nota(unittest.TestCase):
+    def test_anota_la_ventana_y_la_borra(self):
+        with tempfile.TemporaryDirectory() as d:
+            nota = Path(d) / "coucou-fondo-ventana"
+            r.anotar(106954761, nota)
+            self.assertEqual(nota.read_text(), "106954761")
+            r.anotar(7, nota)
+            self.assertEqual(nota.read_text(), "7")
+            r.anotar(None, nota)
+            self.assertFalse(nota.exists())
+            r.anotar(None, nota)
+
+
 class Orden(unittest.TestCase):
     def test_correcto_entre_el_video_y_el_reproductor(self):
         self.assertFalse(r.mal_ordenado(["video", "fondo", "repro"], "fondo", "repro", "video"))

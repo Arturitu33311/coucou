@@ -32,6 +32,8 @@ CONFIG = HOME / ".config/coucou-wallpaper/rotacion.json"
 RUN = Path(os.environ.get("XDG_RUNTIME_DIR") or HOME / ".cache/coucou-wallpaper")
 PIDFILE = RUN / "coucou-rotacion.pid"
 LOCKFILE = RUN / "coucou-rotacion.lock"
+# Coucou lee esto al pulsar Super para fotografiar el fondo en vez del video que tapa
+NOTA = RUN / "coucou-fondo-ventana"
 POR_DEFECTO = {"idle_minutes": 5, "rotate_minutes": 10, "fps": 30,
                "profiles": {"daily": [], "work": [], "game": [], "school": []}}
 
@@ -225,6 +227,15 @@ def abrir_propio(ruta):
     return os.fdopen(os.open(ruta, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), "w")
 
 
+def anotar(ventana, nota=NOTA):
+    if ventana is None:
+        nota.unlink(missing_ok=True)
+        return
+    with abrir_propio(nota) as f:
+        f.truncate()
+        f.write(str(ventana))
+
+
 def servicio():
     candado = abrir_propio(LOCKFILE)
     try:
@@ -267,6 +278,7 @@ def servicio():
             if accion == "quitar":
                 parar(proceso)
                 proceso = None
+                anotar(None)
                 log("quitado")
             elif accion == "mostrar":
                 fondos = lista(cfg, perfil(), catalogo(RAICES))
@@ -280,6 +292,7 @@ def servicio():
                     if nuevo is not None:
                         parar(proceso)  # el anterior se va cuando el nuevo ya se ve
                         proceso = nuevo
+                        anotar(proceso.ventana)
                         log("[%s] %s" % (perfil(), elegido))
                         break
                     rotos.add(elegido)
@@ -288,6 +301,7 @@ def servicio():
                 vigilar_orden(proceso)
             time.sleep(2)
     finally:
+        anotar(None)
         parar(proceso)
 
 
