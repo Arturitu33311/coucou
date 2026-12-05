@@ -176,7 +176,6 @@ pub async fn find(title: &str, artists: &[String], length_s: f64, fresh: bool) -
     Ok(video)
 }
 
-/// The measured offset of a video found with `measured: false`; None when it does not line up.
 /// Whether the video draws the song's lyrics on its picture (read off a few frames); false when it cannot be told.
 pub async fn burned(title: &str, artists: &[String], offset_s: f64, video_id: &str) -> Result<bool, String> {
     let answer = ask(|id| burned_line(id, title, artists, offset_s, video_id)).await?;
@@ -184,16 +183,30 @@ pub async fn burned(title: &str, artists: &[String], offset_s: f64, video_id: &s
 }
 
 pub fn burned_line(id: u64, title: &str, artists: &[String], offset_s: f64, video_id: &str) -> String {
-    serde_json::json!({"id": id, "op": "burned", "title": title, "artists": artists, "offset": offset_s, "video": video_id})
-        .to_string()
+    format!(
+        "{}\n",
+        serde_json::json!({ "id": id, "op": "burned", "title": title, "artists": artists, "offset": offset_s,
+                            "video": video_id })
+    )
 }
 
+/// The measured offset of a video found with `measured: false`; None when it does not line up.
 pub async fn refine(title: &str, artists: &[String], length_s: f64, video_id: &str) -> Result<Option<f64>, String> {
     Ok(ask(|id| refine_line(id, title, artists, length_s, video_id)).await?.get("offset").and_then(Value::as_f64))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_request_is_one_line() {
+        // the resolver reads line by line: a request without its newline swallows the next one
+        let a = vec!["x".to_string()];
+        for line in [super::request_line(1, "t", &a, 1.0, false), super::refine_line(2, "t", &a, 1.0, "v"),
+                     super::burned_line(3, "t", &a, 0.0, "v")] {
+            assert!(line.ends_with('\n') && line.matches('\n').count() == 1, "{line:?}");
+        }
+    }
+
     use super::*;
 
     #[test]
