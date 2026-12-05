@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import rotacion as r
@@ -79,6 +80,19 @@ class Noche(unittest.TestCase):
         self.assertEqual(r.modo(cfg, "work", 23), "night")
         self.assertEqual(r.modo(cfg, "work", 21), "work")
         self.assertEqual(r.modo(cfg, "daily", 23), "daily")
+
+
+class ReponerOrden(unittest.TestCase):
+    def test_si_subir_no_basta_se_remapea_el_fondo_y_despues_el_reproductor(self):
+        hechos = []
+        proceso = unittest.mock.Mock(ventana=2)
+        with unittest.mock.patch.multiple(
+                r, pila_actual=lambda: [1, 3, 2], ordenar=lambda v: hechos.append(("subir", v)),
+                de_coucou=lambda n: {"Coucou desktop": 3, "Coucou video": 1}[n],
+                sh=lambda *a, **k: hechos.append(a[1:2] + a[-1:]) or ""):
+            r.vigilar_orden(proceso)
+        self.assertEqual(hechos, [("subir", 2), ("windowunmap", "2"), ("windowmap", "2"),
+                                  ("windowunmap", "3"), ("windowmap", "3")])
 
 
 class Perfil(unittest.TestCase):

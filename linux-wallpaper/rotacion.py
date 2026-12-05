@@ -137,6 +137,26 @@ def morir_con_el_padre():
     ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
 
 
+class _WMHints(ctypes.Structure):
+    _fields_ = [("flags", ctypes.c_long), ("input", ctypes.c_int), ("initial_state", ctypes.c_int),
+                ("icon_pixmap", ctypes.c_ulong), ("icon_window", ctypes.c_ulong), ("icon_x", ctypes.c_int),
+                ("icon_y", ctypes.c_int), ("icon_mask", ctypes.c_ulong), ("window_group", ctypes.c_ulong)]
+
+
+def sin_foco(ventana):
+    """El fondo nunca toma el teclado: GNOME no deja poner nada encima de la ventana con foco, y el reproductor
+    de Coucou quedaba debajo cada vez que volvia a salir."""
+    x = ctypes.CDLL("libX11.so.6")
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    pantalla_x = x.XOpenDisplay(None)
+    if not pantalla_x:
+        return
+    d, w = ctypes.c_void_p(pantalla_x), ctypes.c_ulong(ventana)
+    x.XSetWMHints(d, w, ctypes.byref(_WMHints(flags=1, input=0)))  # InputHint, no
+    x.XSetWMProtocols(d, w, None, 0)  # ni WM_TAKE_FOCUS
+    x.XCloseDisplay(d)
+
+
 def lanzar(fondo, fps):
     """Arranca el fondo y lo convierte en ventana de escritorio. Devuelve el proceso, o None si falló."""
     if os.path.isdir(fondo):
@@ -162,6 +182,7 @@ def lanzar(fondo, fps):
     sh("xdotool", "windowunmap", "--sync", ventana)
     sh("xprop", "-id", ventana, "-f", "_NET_WM_WINDOW_TYPE", "32a",
        "-set", "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP")
+    sin_foco(int(ventana))
     sh("xdotool", "windowmap", ventana)
     if activa:
         sh("xdotool", "windowactivate", activa)
@@ -185,10 +206,11 @@ def vigilar_orden(p):
     if not mal_ordenado(pila, p.ventana, reproductor, video):
         return
     ordenar(p.ventana)
-    # GNOME a veces ignora la orden de subir: solo volver a mapear el reproductor lo deja arriba
+    # GNOME suele ignorar la orden de subir: volver a mapear el fondo y luego el reproductor si los ordena
     if reproductor and mal_ordenado(pila_actual(), p.ventana, reproductor, video):
-        sh("xdotool", "windowunmap", "--sync", str(reproductor))
-        sh("xdotool", "windowmap", "--sync", str(reproductor))
+        for ventana in (p.ventana, reproductor):
+            sh("xdotool", "windowunmap", "--sync", str(ventana))
+            sh("xdotool", "windowmap", "--sync", str(ventana))
 
 
 def destapar_reproductor():
