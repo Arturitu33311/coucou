@@ -28,6 +28,31 @@ class JinxLinkTest {
     }
 
     @Test
+    fun the_plain_words_explanation_is_read_when_the_server_sends_it() {
+        val line = approval.dropLast(1) + ""","summary":"Borra por completo la carpeta /tmp/a","risk":"alto","why":"no se puede deshacer","complete":true}"""
+        val p = (parse(line) as RemoteMsg.Request).pending
+        assertEquals("Borra por completo la carpeta /tmp/a", p.summary)
+        assertEquals("alto", p.risk)
+        assertEquals("no se puede deshacer", p.why)
+        assertTrue(p.complete)
+        val old = (parse(approval) as RemoteMsg.Request).pending
+        assertEquals("", old.summary)
+        assertFalse(old.complete)
+        assertEquals("", (parse(approval.dropLast(1) + ""","risk":"ninguno"}""") as RemoteMsg.Request).pending.risk)
+    }
+
+    @Test
+    fun the_summary_alone_is_enough_only_for_a_fully_understood_non_high_risk_command() {
+        assertTrue(ApprovalReview.summaryIsEnough("Lee registros", "bajo", true, "journalctl -n 5"))
+        assertTrue(ApprovalReview.summaryIsEnough("Reinicia nginx", "medio", true, "systemctl restart nginx"))
+        assertFalse(ApprovalReview.summaryIsEnough("Borra /tmp/a", "alto", true, "rm -rf /tmp/a"))
+        assertFalse(ApprovalReview.summaryIsEnough("Ejecuta algo", "medio", false, "x"))
+        assertFalse(ApprovalReview.summaryIsEnough("Lee algo", "", true, "x"))
+        assertFalse(ApprovalReview.summaryIsEnough("", "bajo", true, "x"))
+        assertFalse(ApprovalReview.summaryIsEnough("Lee algo", "bajo", true, "a".repeat(499) + "…"))
+    }
+
+    @Test
     fun hello_replaces_the_list_and_resolved_removes_one() {
         val m = AgentModel()
         m.apply(parse("""{"t":"hello","pending":[$approval]}""")!!, 1_000)

@@ -302,6 +302,13 @@ object ApprovalReview {
 
     /** The laptop cut this command: its tail cannot be reviewed here, so it is not allowed from here. */
     fun shortenedByLaptop(detail: String): Boolean = detail.length >= LAPTOP_LIMIT - 10 && detail.endsWith("…")
+
+    /**
+     * Whether the plain-words summary is enough to allow without opening the command: only when the sender
+     * recognised all of it, the risk is not high (an unrated one counts as high) and nothing was cut.
+     */
+    fun summaryIsEnough(summary: String, risk: String, complete: Boolean, detail: String): Boolean =
+        summary.isNotBlank() && complete && (risk == "bajo" || risk == "medio") && !shortenedByLaptop(detail)
 }
 
 /** A permission request: what Claude Code wants to do, and Allow (with the fingerprint) or Deny. */
@@ -316,6 +323,9 @@ fun ApprovalExpanded(notification: IslandNotification?, bottomPadding: Dp, onCol
     var message by remember(notification?.key) { mutableStateOf<String?>(null) }
     val shownAt = remember(notification?.key) { System.currentTimeMillis() }
     val jinx = p?.agent == "hermes"
+    val summary = p?.summary.orEmpty()
+    val explained = summary.isNotBlank()
+    var summaryCut by remember(notification?.key) { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().padding(horizontal = 18.dp).padding(top = 6.dp, bottom = bottomPadding),
@@ -326,8 +336,10 @@ fun ApprovalExpanded(notification: IslandNotification?, bottomPadding: Dp, onCol
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "${p?.project.orEmpty().ifEmpty { "Claude Code" }} wants to use ${p?.tool ?: notification?.title.orEmpty()}",
-                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    if (explained) summary else "${p?.project.orEmpty().ifEmpty { "Claude Code" }} wants to use ${p?.tool ?: notification?.title.orEmpty()}",
+                    color = Color.White, fontSize = if (explained) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = if (explained) 3 else 1, overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (explained) summaryCut = it.hasVisualOverflow },
                 )
             }
         }
@@ -341,9 +353,28 @@ fun ApprovalExpanded(notification: IslandNotification?, bottomPadding: Dp, onCol
         // width change how much fits): while closed, a cut means "open it first"; opened, a cut that
         // remains means it cannot be reviewed here at all.
         var cut by remember(notification?.key, read) { mutableStateOf(false) }
-        val tooLongToFit = cut || full.length > ApprovalReview.FITS_CHARS || full.count { it == '\n' } >= 3
+        val enough = !summaryCut && ApprovalReview.summaryIsEnough(summary, p?.risk.orEmpty(), p?.complete == true, full)
+        // With a summary the command starts folded: it must be opened unless the summary says all of it.
+        val showCommand = !explained || read
+        val tooLongToFit = if (explained) !enough else cut || full.length > ApprovalReview.FITS_CHARS || full.count { it == '\n' } >= 3
         val shortenedByLaptop = ApprovalReview.shortenedByLaptop(full) || (read && cut)
-        Text(
+        if (explained) {
+            val risk = p?.risk.orEmpty()
+            if (!read && risk.isNotEmpty()) {
+                Text(
+                    "Riesgo $risk" + p?.why.orEmpty().let { if (it.isEmpty()) "" else ": $it" },
+                    color = when (risk) { "alto" -> Red; "medio" -> ReminderAmber; else -> Green },
+                    fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!read) {
+                Text(
+                    "Ver comando", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp,
+                    modifier = Modifier.clickable { read = true }.padding(vertical = 4.dp),
+                )
+            }
+        }
+        if (showCommand) Text(
             full,
             onTextLayout = { cut = it.hasVisualOverflow },
             color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontFamily = FontFamily.Monospace,
@@ -353,13 +384,13 @@ fun ApprovalExpanded(notification: IslandNotification?, bottomPadding: Dp, onCol
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color.White.copy(alpha = 0.07f))
                 .then(if (tooLongToFit) Modifier.clickable { read = true } else Modifier)
-                .then(if (read) Modifier.heightIn(max = 110.dp).verticalScroll(rememberScrollState()) else Modifier)
+                .then(if (read) Modifier.heightIn(max = if (explained) 80.dp else 110.dp).verticalScroll(rememberScrollState()) else Modifier)
                 .padding(8.dp),
         )
         if (shortenedByLaptop) {
             Text(if (jinx) "Too long to check here: answer it in Telegram" else "Too long to check here: answer it in the terminal", color = ReminderAmber, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
         } else if (tooLongToFit && !read) {
-            Text("Tap the command to read all of it before allowing", color = ReminderAmber, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
+            Text(if (explained) "Abre el comando antes de permitirlo" else "Tap the command to read all of it before allowing", color = ReminderAmber, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
         }
         message?.let { Text(it, color = Red, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp)) }
         Spacer(Modifier.size(8.dp))
@@ -378,7 +409,7 @@ fun ApprovalExpanded(notification: IslandNotification?, bottomPadding: Dp, onCol
                     return@Pill
                 }
                 if (tooLongToFit && !read) {
-                    message = "Read the whole command first (tap it)"
+                    message = if (explained) "Primero abre el comando (Ver comando)" else "Read the whole command first (tap it)"
                     return@Pill
                 }
                 val send = {
@@ -386,7 +417,7 @@ fun ApprovalExpanded(notification: IslandNotification?, bottomPadding: Dp, onCol
                 }
                 when {
                     // The whole command (the laptop sends at most 300 characters), not a cut of it.
-                    secure -> ConfirmActivity.ask(context, if (jinx) "Allow Jinx?" else "Allow on the laptop?", "${req.tool}: ${req.detail}") { ok -> if (ok) send() else message = "Not confirmed" }
+                    secure -> ConfirmActivity.ask(context, if (jinx) "Allow Jinx?" else "Allow on the laptop?", (if (explained) "$summary\n\n" else "") + "${req.tool}: ${req.detail}") { ok -> if (ok) send() else message = "Not confirmed" }
                     armed -> send()
                     else -> armed = true
                 }
