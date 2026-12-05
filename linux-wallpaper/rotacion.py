@@ -116,6 +116,10 @@ def mal_ordenado(pila, fondo, reproductor, video):
     return (reproductor in pila and pila.index(reproductor) < i) or (video in pila and pila.index(video) > i)
 
 
+def tapado(pila, reproductor, video):
+    return reproductor in pila and video in pila and pila.index(video) > pila.index(reproductor)
+
+
 # ── lo que toca el escritorio ──────────────────────────────────────────────────
 
 def sh(*args, timeout=5):
@@ -183,6 +187,15 @@ def vigilar_orden(p):
     ordenar(p.ventana)
     # GNOME a veces ignora la orden de subir: solo volver a mapear el reproductor lo deja arriba
     if reproductor and mal_ordenado(pila_actual(), p.ventana, reproductor, video):
+        sh("xdotool", "windowunmap", "--sync", str(reproductor))
+        sh("xdotool", "windowmap", "--sync", str(reproductor))
+
+
+def destapar_reproductor():
+    """Sin fondo puesto: si el video de Coucou quedó sobre su reproductor, se vuelve a mapear el reproductor."""
+    reproductor, video = de_coucou("Coucou desktop"), de_coucou("Coucou video")
+    if reproductor and video and tapado(pila_actual(), reproductor, video):
+        log("el video tapaba el reproductor: lo vuelvo a mapear")
         sh("xdotool", "windowunmap", "--sync", str(reproductor))
         sh("xdotool", "windowmap", "--sync", str(reproductor))
 
@@ -309,6 +322,8 @@ def servicio():
                     log("no arranca, lo salto: %s" % elegido)
             elif proceso is not None:
                 vigilar_orden(proceso)
+            if proceso is None:
+                destapar_reproductor()
             time.sleep(2)
     finally:
         anotar(None)

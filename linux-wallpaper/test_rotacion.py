@@ -53,6 +53,14 @@ class Archivos(unittest.TestCase):
             self.assertEqual(ajeno.read_text(), "intacto")
 
 
+class Tapado(unittest.TestCase):
+    def test_el_video_sobre_el_reproductor_sin_fondo_puesto(self):
+        self.assertTrue(r.tapado(["repro", "video"], "repro", "video"))
+        self.assertFalse(r.tapado(["video", "repro"], "repro", "video"))
+        self.assertFalse(r.tapado(["video"], None, "video"))
+        self.assertFalse(r.tapado(["repro"], "repro", None))
+
+
 class Nota(unittest.TestCase):
     def test_anota_la_ventana_y_la_borra(self):
         with tempfile.TemporaryDirectory() as d:
