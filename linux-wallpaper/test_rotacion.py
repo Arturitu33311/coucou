@@ -61,6 +61,26 @@ class Tapado(unittest.TestCase):
         self.assertFalse(r.tapado(["repro"], "repro", None))
 
 
+class Noche(unittest.TestCase):
+    CFG = {"profiles": {"daily": ["1"], "night": ["2"]}}
+
+    def test_de_noche_manda_en_diario_y_juego_no_en_trabajo_ni_escuela(self):
+        for hora in (20, 23, 0, 5):
+            self.assertEqual(r.modo(self.CFG, "daily", hora), "night")
+        self.assertEqual(r.modo(self.CFG, "game", 22), "night")
+        self.assertEqual(r.modo(self.CFG, "work", 22), "work")
+        self.assertEqual(r.modo(self.CFG, "school", 22), "school")
+        for hora in (6, 12, 19):
+            self.assertEqual(r.modo(self.CFG, "daily", hora), "daily")
+
+    def test_sin_fondos_de_noche_no_hay_noche_y_se_puede_ajustar(self):
+        self.assertEqual(r.modo({"profiles": {"night": []}}, "daily", 23), "daily")
+        cfg = {**self.CFG, "night": {"from": 22, "to": 7, "over": ["work"]}}
+        self.assertEqual(r.modo(cfg, "work", 23), "night")
+        self.assertEqual(r.modo(cfg, "work", 21), "work")
+        self.assertEqual(r.modo(cfg, "daily", 23), "daily")
+
+
 class Perfil(unittest.TestCase):
     def test_sin_nota_vale_el_nombre_de_la_sesion(self):
         sin = Path("/no/existe")

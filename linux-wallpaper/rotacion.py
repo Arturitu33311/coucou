@@ -248,6 +248,16 @@ def perfil(nota=Path("/tmp/zorin-profile"), entorno=os.environ):
     return sesion if sesion in POR_DEFECTO["profiles"] else "daily"
 
 
+def modo(cfg, perfil_actual, hora):
+    """El perfil que toca a esta hora: de noche, la lista "night" (si tiene fondos) en los perfiles que la admiten."""
+    noche = {"from": 20, "to": 6, "over": ["daily", "game"], **cfg.get("night", {})}
+    desde, hasta = noche["from"], noche["to"]
+    es_de_noche = hora >= desde or hora < hasta if desde > hasta else desde <= hora < hasta
+    if es_de_noche and cfg.get("profiles", {}).get("night") and perfil_actual in noche["over"]:
+        return "night"
+    return perfil_actual
+
+
 def abrir_propio(ruta):
     """Abre para escribir sin seguir enlaces y sin vaciar lo que haya."""
     ruta.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -308,11 +318,11 @@ def servicio():
                 anotar(None)
                 log("quitado")
             elif accion == "mostrar":
-                fondos = lista(cfg, perfil(), catalogo(RAICES))
+                fondos = lista(cfg, modo(cfg, perfil(), time.localtime().tm_hour), catalogo(RAICES))
                 while True:
                     elegido = siguiente(fondos, actual, rotos)
                     if elegido is None:
-                        log("no hay fondos que funcionen para el perfil %s" % perfil())
+                        log("no hay fondos que funcionen para el perfil %s" % modo(cfg, perfil(), time.localtime().tm_hour))
                         break
                     nuevo = lanzar(elegido, cfg["fps"])
                     actual = elegido
@@ -320,7 +330,7 @@ def servicio():
                         parar(proceso)  # el anterior se va cuando el nuevo ya se ve
                         proceso = nuevo
                         anotar(proceso.ventana)
-                        log("[%s] %s" % (perfil(), elegido))
+                        log("[%s] %s" % (modo(cfg, perfil(), time.localtime().tm_hour), elegido))
                         break
                     rotos.add(elegido)
                     log("no arranca, lo salto: %s" % elegido)

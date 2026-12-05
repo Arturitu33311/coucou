@@ -11,7 +11,7 @@ from pathlib import Path
 
 import rotacion
 
-PERFILES = ["daily", "work", "game", "school"]
+PERFILES = ["daily", "work", "game", "school", "night"]
 VISTAS = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif"}
 
 
@@ -52,6 +52,8 @@ def guardar(ruta, cat, pedido):
     perfiles = dict(cfg.get("profiles", {}))
     for p in PERFILES:
         elegidos = pedido.get(p)
+        if p == "night" and elegidos is None:
+            elegidos = []
         if not isinstance(elegidos, list):
             raise ValueError(p)
         a_mano = [x for x in perfiles.get(p, []) if x not in cat and not str(x).isdigit()]
@@ -80,7 +82,7 @@ p{margin:0 10px 8px;color:#999;font-size:12px}
 <header><strong>Fondos por modo</strong><span id="cuenta"></span><button id="guardar">Guardar</button><span id="estado"></span>
 <span style="color:#999">Un modo sin nada marcado usa todos.</span></header><main></main>
 <script>
-const clave = location.pathname.split("/")[1], NOMBRES = {daily:"Diario",work:"Trabajo",game:"Juego",school:"Escuela"};
+const clave = location.pathname.split("/")[1], NOMBRES = {daily:"Diario",work:"Trabajo",game:"Juego",school:"Escuela",night:"Noche"};
 const el = (t, x) => { const e = document.createElement(t); if (x !== undefined) e.textContent = x; return e; };
 fetch(`/${clave}/datos`).then(r => r.json()).then(({fondos, perfiles}) => {
   const marcados = Object.fromEntries(Object.entries(perfiles).map(([p, l]) => [p, new Set(l)]));
