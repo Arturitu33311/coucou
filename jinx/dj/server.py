@@ -224,6 +224,10 @@ def make_server(address, dj: Dj, token: str) -> ThreadingHTTPServer:
         def log_message(self, *args):  # request lines are not kept: they carry nothing worth it
             pass
 
+        def log_request(self, code="-", size="-"):
+            # only the outcome, so "it did not work" can be told from "it never arrived"
+            print("dj: %s %s -> %s" % (self.command, self.path.split("/")[1][:10], int(code)), file=sys.stderr, flush=True)
+
     return ThreadingHTTPServer(address, Handler)
 
 
