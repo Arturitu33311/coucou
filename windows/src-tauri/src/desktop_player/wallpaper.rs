@@ -73,16 +73,38 @@ async fn gsettings(args: &[String]) -> Result<(), String> {
     }
 }
 
-/// Saves the video's frame on screen and sets it as the desktop background.
+/// The window id the wallpaper rotation (linux-wallpaper/rotacion.py) wrote down: its wallpaper covers the video,
+/// so that is the picture on screen.
+pub fn parse_window(text: &str) -> Option<u32> {
+    text.trim().parse::<u32>().ok().filter(|w| *w != 0)
+}
+
+/// The rotation's wallpaper window as a PNG. False when there is none (or it just went away): the video is used.
+#[cfg(target_os = "linux")]
+async fn capture_rotation(path: &Path) -> bool {
+    let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else { return false };
+    let note = PathBuf::from(runtime).join("coucou-fondo-ventana");
+    let Some(window) = std::fs::read_to_string(note).ok().and_then(|t| parse_window(&t)) else { return false };
+    let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".to_string());
+    let done = tokio::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-f", "x11grab", "-draw_mouse", "0", "-window_id", &window.to_string()])
+        .args(["-i", &display, "-frames:v", "1"])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    match tokio::time::timeout(std::time::Duration::from_secs(5), done).await {
+        Ok(Ok(status)) => status.success() && std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > 0,
+        _ => false,
+    }
+}
+
+/// Saves the picture on screen (the rotating wallpaper, else the video's frame) and sets it as the desktop background.
 pub async fn run() -> Outcome {
     #[cfg(target_os = "linux")]
     {
         use crate::desktop_player::video;
         use crate::player::mpv;
-        if !video::is_active() {
-            crate::log::line("desktop wallpaper: no frame, no video is playing (the background stays as it was)");
-            return outcome(false, "no_video");
-        }
         let dir = dir();
         if let Err(e) = std::fs::create_dir_all(&dir) {
             crate::log::line(format!("desktop wallpaper: no frame, {}: {e}", dir.display()));
@@ -90,9 +112,15 @@ pub async fn run() -> Outcome {
         }
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let path = dir.join(frame_name(ms));
-        if let Err(e) = mpv::video_screenshot(&path).await {
-            crate::log::line(format!("desktop wallpaper: no frame, mpv: {e}"));
-            return outcome(false, "no_frame");
+        if !capture_rotation(&path).await {
+            if !video::is_active() {
+                crate::log::line("desktop wallpaper: no frame, no video is playing (the background stays as it was)");
+                return outcome(false, "no_video");
+            }
+            if let Err(e) = mpv::video_screenshot(&path).await {
+                crate::log::line(format!("desktop wallpaper: no frame, mpv: {e}"));
+                return outcome(false, "no_frame");
+            }
         }
         if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) == 0 {
             crate::log::line("desktop wallpaper: no frame, mpv wrote no picture");
@@ -139,8 +167,13 @@ fn in_full_screen(on: bool, left_ago: Option<std::time::Duration>) -> bool {
     on || left_ago.is_some_and(|d| d < JUST_LEFT)
 }
 
+/// A Super press captures when the player is what is on screen: in full screen, or just shown on the desktop.
+fn wanted(full_screen: bool, player_shown: bool) -> bool {
+    full_screen || player_shown
+}
+
 /// X11: the Super (Windows) key, listened to system-wide through XInput 2 raw events (GNOME keeps the key for
-/// its overview and no window gets it). Pressed while the desktop player is in full screen, the video's frame
+/// its overview and no window gets it). Pressed while the desktop player is on screen, the picture behind it
 /// becomes the desktop background; nothing is grabbed, so the overview still opens.
 #[cfg(target_os = "linux")]
 pub fn watch_super() {
@@ -186,7 +219,7 @@ pub fn watch_super() {
                 let shown = crate::desktop_player::window::is_shown();
                 let video = crate::desktop_player::video::is_active();
                 crate::log::line(format!("desktop wallpaper: Super pressed (full screen: {full}, player shown: {shown}, video: {video})"));
-                if full {
+                if wanted(full, shown) {
                     tauri::async_runtime::spawn(run());
                 }
             }
@@ -201,6 +234,21 @@ pub async fn desktop_wallpaper_from_frame() -> Outcome {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_rotation_note_is_a_window_id() {
+        assert_eq!(super::parse_window("106954761\n"), Some(106954761));
+        assert_eq!(super::parse_window(""), None);
+        assert_eq!(super::parse_window("0"), None);
+        assert_eq!(super::parse_window("0x2a"), None);
+    }
+
+    #[test]
+    fn super_captures_whenever_the_player_is_on_screen() {
+        assert!(super::wanted(false, true));
+        assert!(super::wanted(true, false));
+        assert!(!super::wanted(false, false));
+    }
+
     use super::*;
 
     #[test]
