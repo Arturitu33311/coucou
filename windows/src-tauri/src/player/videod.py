@@ -248,8 +248,28 @@ def selftest_pick():
     print("selftest: most watched official video first: ok")
 
 
+def selftest_cache():
+    """A stand-in chosen because a download failed is shown, but not remembered."""
+    v = lambda vid, d, n: {"videoId": vid, "title": "x", "duration_seconds": d, "views": n,
+                           "videoType": "MUSIC_VIDEO_TYPE_OMV", "artists": [{"name": "a"}]}
+    r = Resolver.__new__(Resolver)
+    r.lock, r.cache = threading.Lock(), {"picks": {}}
+    r.ytm = type("Y", (), {"search": lambda self, *a, **k: [v("long", 260, "9M"), v("same", 200, "1M")]})()
+    r.song_id = lambda title, artists: ("song", None)
+
+    def fails(sid, longer):
+        raise RuntimeError("403")
+
+    r.measure = fails
+    assert r.pick("x", ["a"], 200)["id"] == "same" and not r.cache["picks"]
+    r.measure = lambda sid, longer: {"id": "long", "offset": 22.6, "measured": True}
+    assert r.pick("x", ["a"], 200)["id"] == "long" and len(r.cache["picks"]) == 1
+    print("selftest: a stand-in after a failed download is not remembered: ok")
+
+
 def selftest():
     selftest_pick()
+    selftest_cache()
     """No network: a smooth random feature set, and the same shifted by N frames with noise."""
     import random
 
@@ -345,6 +365,7 @@ class Resolver:
                 return self.cache["picks"][key]
         results = self.ytm.search(" ".join([artists[0] if artists else "", title]), filter="videos", limit=20)
         found = None
+        remember = True
         cands = candidates(results, title, artists, length)
         # The most watched one is the music video. About as long as the song, it shows at once from the song's
         # own time (`refine` measures the few seconds it may still be off while it plays); longer, it is lined
@@ -362,10 +383,12 @@ class Resolver:
                     print(json.dumps({"log": f"align {title}: {e}"}), file=sys.stderr, flush=True)
                     if not same:
                         return None
+                    remember = False  # the stand-in plays now; the next time tries the better one again
             if not found and same:
                 found = {"id": same[0]["videoId"], "offset": 0.0, "measured": False}
-        with self.lock:
-            self.cache["picks"][key] = found
+        if remember:
+            with self.lock:
+                self.cache["picks"][key] = found
         return found
 
     def audio_features(self, video_id, seconds):

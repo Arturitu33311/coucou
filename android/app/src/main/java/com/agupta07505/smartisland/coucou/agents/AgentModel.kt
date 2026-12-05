@@ -27,6 +27,13 @@ data class Pending(
     val receivedAt: Long,
     /** Which agent asks ("" = Claude Code; else "antigravity", "opencode", "codex"…: see [AgentKinds]). */
     val agent: String = "",
+    /** In plain words what the command will do ("" = the sender did not explain it). */
+    val summary: String = "",
+    /** "bajo", "medio" or "alto" ("" = not rated). */
+    val risk: String = "",
+    val why: String = "",
+    /** The sender recognised every part of the command, so [summary] leaves nothing out. */
+    val complete: Boolean = false,
 )
 
 enum class SessionState { Working, Idle, NeedsYou }
@@ -158,8 +165,14 @@ object RemoteProtocol {
             id, isQuestion, o.optString("session"), o.optString("project"), o.optString("tool"), o.optString("detail"),
             questions, o.optInt("timeout_s", 108), now,
             agent = AgentKinds.valid(o.optString("agent")),
+            summary = o.optString("summary").trim(),
+            risk = o.optString("risk").takeIf { it in RISKS }.orEmpty(),
+            why = o.optString("why").trim(),
+            complete = o.optBoolean("complete", false),
         )
     }
+
+    private val RISKS = setOf("bajo", "medio", "alto")
 
     fun answer(id: String, decision: String) = JSONObject().put("op", "answer").put("request_id", id).put("decision", decision).toString()
     fun decline(id: String) = JSONObject().put("op", "decline").put("request_id", id).toString()
