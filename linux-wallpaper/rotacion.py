@@ -176,9 +176,19 @@ def de_coucou(nombre):
 
 def vigilar_orden(p):
     """Coucou puede volver a subir su video por encima: se repone el orden solo cuando está mal."""
-    pila = [int(x, 16) for x in re.findall(r"0x[0-9a-f]+", sh("xprop", "-root", "_NET_CLIENT_LIST_STACKING"))]
-    if mal_ordenado(pila, p.ventana, de_coucou("Coucou desktop"), de_coucou("Coucou video")):
-        ordenar(p.ventana)
+    pila = pila_actual()
+    reproductor, video = de_coucou("Coucou desktop"), de_coucou("Coucou video")
+    if not mal_ordenado(pila, p.ventana, reproductor, video):
+        return
+    ordenar(p.ventana)
+    # GNOME a veces ignora la orden de subir: solo volver a mapear el reproductor lo deja arriba
+    if reproductor and mal_ordenado(pila_actual(), p.ventana, reproductor, video):
+        sh("xdotool", "windowunmap", "--sync", str(reproductor))
+        sh("xdotool", "windowmap", "--sync", str(reproductor))
+
+
+def pila_actual():
+    return [int(x, 16) for x in re.findall(r"0x[0-9a-f]+", sh("xprop", "-root", "_NET_CLIENT_LIST_STACKING"))]
 
 
 def ordenar(fondo):
