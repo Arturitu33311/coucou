@@ -69,6 +69,23 @@ class Cadena(unittest.TestCase):
         self.assertEqual(bloque["tracks"], [{"title": "A", "artist": "B"}])
         self.assertEqual(usados, [1, 2, 3], "el de pago ni se llama")
 
+    def test_los_gratis_comparten_un_plazo_y_luego_no_se_esperan(self):
+        suelta = threading.Event()
+        self.addCleanup(suelta.set)
+        usados = []
+        def lento(p):
+            usados.append("lento")
+            suelta.wait(5)
+        def otro_gratis(p):
+            usados.append("otro gratis")
+        def claude(p):
+            usados.append("claude")
+            return respuesta([{"title": "A", "artist": "B"}])
+        dj = self.dj(lento, otro_gratis, claude)
+        dj.free, dj.budget = {"m0", "m1"}, 0.2
+        self.assertEqual(dj.block(PEDIDO)["tracks"], [{"title": "A", "artist": "B"}])
+        self.assertEqual(usados, ["lento", "claude"], "sin plazo ya no se prueba otro gratis")
+
     def test_si_todos_fallan_es_error(self):
         with self.assertRaises(ValueError):
             self.dj(lambda p: "x", lambda p: "y").block(PEDIDO)

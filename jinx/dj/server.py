@@ -14,6 +14,8 @@ import datetime
 import hashlib
 import hmac
 import json
+import time
+import queue
 import os
 import re
 import subprocess
@@ -28,6 +30,8 @@ VOICE_ID = "smfxcYtxs2hlvFrxbKIg"  # Jinx
 TTS_MODEL = "eleven_v4_turbo"
 # The order the owner asked for: free models, then the server's own Claude Code, then the cheapest paid model.
 FREE_MODELS = os.environ.get("DJ_FREE_MODELS", "particle-ai/particle-1:free,baidu/ernie-5.5-flash-preview:free").split(",")
+# All the free ones together get this long: slower than that, the phone's owner thinks the DJ is broken.
+FREE_BUDGET_S = float(os.environ.get("DJ_FREE_BUDGET", "20"))
 PAID_MODEL = os.environ.get("DJ_PAID_MODEL", "anthropic/claude-haiku-5.5")  # empty: never pay
 CLAUDE_BIN = "/home/alan/.local/bin/claude"
 DAILY_CAP = int(os.environ.get("DJ_DAILY_CHARS", "6000"))
@@ -106,11 +110,35 @@ def parse_model(raw: str, req: dict) -> tuple[str, list[dict]]:
     return _text(data.get("intro"), MAX_INTRO), tracks
 
 
+def _within(seconds, ask, req):
+    """ask(req), given up after `seconds` (None: no limit). A socket timeout does not bound the whole answer: a
+    model that trickles keep-alives holds the request for minutes. The abandoned call dies on its own."""
+    if seconds is None:
+        return ask(req)
+    done = queue.Queue(1)
+
+    def run():
+        try:
+            done.put((True, ask(req)))
+        except Exception as e:  # noqa: BLE001
+            done.put((False, e))
+
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        ok, value = done.get(timeout=seconds)
+    except queue.Empty:
+        raise TimeoutError("over the time budget") from None
+    if not ok:
+        raise value
+    return value
+
+
 class Dj:
     def __init__(self, state: Path, ask, tts, daily_cap: int = DAILY_CAP,
                  today=lambda: datetime.date.today().isoformat()):
         self.state, self.tts, self.cap, self.today = Path(state), tts, daily_cap, today
         self.askers = ask if isinstance(ask, list) else [("model", ask)]  # [(name, function)], tried in order
+        self.free, self.budget = set(), FREE_BUDGET_S  # names that share the time budget
         (self.state / "audio").mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.Lock()
 
@@ -146,13 +174,19 @@ class Dj:
         return digest
 
     def pick(self, req: dict) -> tuple[str, list[dict]]:
+        free_until = time.monotonic() + self.budget
         for name, ask in self.askers:
+            left = free_until - time.monotonic() if name in self.free else None
+            if left is not None and left <= 0:
+                continue
+            started = time.monotonic()
             try:
-                picked = parse_model(ask(req) or "", req)
-                print("dj: picked by %s" % name, file=sys.stderr)
+                picked = parse_model(_within(left, ask, req) or "", req)
+                print("dj: picked by %s in %.0f s" % (name, time.monotonic() - started), file=sys.stderr, flush=True)
                 return picked
             except Exception as e:  # noqa: BLE001
-                print("dj: %s failed: %s" % (name, str(e)[:100]), file=sys.stderr)
+                print("dj: %s failed after %.0f s: %s" % (name, time.monotonic() - started, str(e)[:100]),
+                      file=sys.stderr, flush=True)
         raise ValueError("no model could pick")
 
     def block(self, body) -> dict:
@@ -289,6 +323,7 @@ def main() -> None:
     if PAID_MODEL:
         askers.append((PAID_MODEL, openrouter(key, PAID_MODEL, 900, 20)))
     dj = Dj(state, askers, elevenlabs(secret("ELEVENLABS_API_KEY")))
+    dj.free = {m for m in FREE_MODELS if m}
     port = int(os.environ.get("DJ_PORT", "8940"))
     print("jinx-dj on 127.0.0.1:%d" % port, flush=True)
     make_server(("127.0.0.1", port), dj, secret("JINX_DJ_TOKEN")).serve_forever()
