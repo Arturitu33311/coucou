@@ -1,0 +1,10 @@
+[Unit]
+Description=Jinx DJ (localhost:8940)
+
+[Service]
+ExecStart=/home/alan/.hermes/hermes-agent/venv/bin/python3 /home/alan/jinx-dj/server.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

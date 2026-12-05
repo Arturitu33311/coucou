@@ -1,0 +1,110 @@
+import json
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import server as s
+
+PEDIDO = {"hour": 22, "weekday": 6, "activity": "code", "request": "algo tranqui",
+          "taste": {"artists": ["Fuerza Regida"], "liked": [{"title": "Por Esos Ojos", "artist": "Fuerza Regida"}]},
+          "recent": [{"title": "Coqueta", "artist": "Grupo Frontera"}],
+          "skipped": [{"title": "IMU", "artist": "Jorge Cuellar"}]}
+
+
+def respuesta(tracks, intro="Va algo tranqui."):
+    return json.dumps({"intro": intro, "tracks": tracks})
+
+
+class Entrada(unittest.TestCase):
+    def test_recorta_y_rechaza(self):
+        p = s.clean_request({**PEDIDO, "request": "x" * 999, "recent": [{"title": "t", "artist": "a"}] * 500})
+        self.assertEqual(len(p["request"]), 200)
+        self.assertEqual(len(p["recent"]), 40)
+        for malo in ([], {"hour": 99}, {**PEDIDO, "activity": "Clase de calculo con Juan"}):
+            with self.assertRaises(ValueError):
+                s.clean_request(malo)
+
+
+class Modelo(unittest.TestCase):
+    def test_acepta_json_con_cercas_y_filtra_repetidas_y_saltadas(self):
+        crudo = "```json\n" + respuesta([
+            {"title": "IMU", "artist": "Jorge Cuellar"}, {"title": "coqueta", "artist": "grupo frontera"},
+            {"title": "Nueva", "artist": "Alguien"}, {"title": "Nueva", "artist": "Alguien"},
+            {"title": "", "artist": "x"}, "basura"]) + "\n```"
+        intro, tracks = s.parse_model(crudo, s.clean_request(PEDIDO))
+        self.assertEqual(intro, "Va algo tranqui.")
+        self.assertEqual(tracks, [{"title": "Nueva", "artist": "Alguien"}])
+
+    def test_basura_es_error(self):
+        for crudo in ("no soy json", "{}", respuesta([]), "[1]"):
+            with self.assertRaises(ValueError):
+                s.parse_model(crudo, s.clean_request(PEDIDO))
+
+
+class Voz(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+        self.dichas = []
+
+    def dj(self, tope=30, falla=False):
+        def tts(texto):
+            if falla:
+                raise OSError("sin red")
+            self.dichas.append(texto)
+            return b"mp3" * 10
+        return s.Dj(Path(self.d.name), lambda p: respuesta([{"title": "A", "artist": "B"}]), tts,
+                    daily_cap=tope, today=lambda: "2026-12-05")
+
+    def test_cache_y_tope_diario(self):
+        dj = self.dj()
+        uno = dj.speak("a" * 20)
+        self.assertEqual(dj.speak("a" * 20), uno)
+        self.assertEqual(len(self.dichas), 1)
+        self.assertIsNone(dj.speak("b" * 20))
+        self.assertIsNone(self.dj().speak("c" * 20), "el gasto sobrevive a un reinicio")
+
+    def test_si_la_voz_falla_el_bloque_sale_igual(self):
+        bloque = self.dj(falla=True).block(PEDIDO)
+        self.assertIsNone(bloque["audio_url"])
+        self.assertEqual(bloque["tracks"], [{"title": "A", "artist": "B"}])
+
+
+class Http(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+        dj = s.Dj(Path(self.d.name), lambda p: respuesta([{"title": "A", "artist": "B"}]), lambda t: b"ID3xx",
+                  daily_cap=6000)
+        self.srv = s.make_server(("127.0.0.1", 0), dj, "secreto")
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+
+    def pedir(self, ruta, cuerpo=None, token="secreto"):
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.srv.server_address[1], ruta),
+                                     data=cuerpo, headers={"Authorization": "Bearer " + token})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_bloque_y_audio(self):
+        codigo, cuerpo = self.pedir("/block", json.dumps(PEDIDO).encode())
+        self.assertEqual(codigo, 200)
+        bloque = json.loads(cuerpo)
+        self.assertEqual(self.pedir(bloque["audio_url"]), (200, b"ID3xx"))
+
+    def test_errores(self):
+        self.assertEqual(self.pedir("/block", b"{}", token="mal")[0], 401)
+        self.assertEqual(self.pedir("/block", b"no json")[0], 400)
+        self.assertEqual(self.pedir("/audio/../../etc/passwd")[0], 404)
+        self.assertEqual(self.pedir("/block", b"x" * 200_000)[0], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()
