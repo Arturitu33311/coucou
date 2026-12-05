@@ -13,3 +13,5 @@ no está usa la de `daily`. Se relee solo.
 Órdenes: `rotacion.py list`, `rotacion.py next`, `rotacion.py toggle`. Pruebas: `python3 -m unittest test_rotacion`.
 
 Una escena que el motor no sabe leer se salta hasta el siguiente arranque del servicio.
+
+Elegir viendo las vistas previas: `python3 elegir.py` abre una pagina local y guarda en rotacion.json.
