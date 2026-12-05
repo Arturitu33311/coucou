@@ -120,6 +120,80 @@ pub async fn run() -> Outcome {
     }
 }
 
+/// The page is in full screen, and when it last left it (the Super press itself takes it out of full screen,
+/// maybe before the key is handled here).
+static IMMERSIVE: std::sync::Mutex<(bool, Option<std::time::Instant>)> = std::sync::Mutex::new((false, None));
+/// Full screen left this recently still counts for a Super press.
+const JUST_LEFT: std::time::Duration = std::time::Duration::from_millis(800);
+
+#[tauri::command]
+pub fn desktop_immersive(on: bool) {
+    if let Ok(mut g) = IMMERSIVE.lock() {
+        let left = if g.0 && !on { Some(std::time::Instant::now()) } else { g.1 };
+        *g = (on, left);
+    }
+}
+
+/// Whether a Super press now is one made in full screen.
+fn in_full_screen(on: bool, left_ago: Option<std::time::Duration>) -> bool {
+    on || left_ago.is_some_and(|d| d < JUST_LEFT)
+}
+
+/// X11: the Super (Windows) key, listened to system-wide through XInput 2 raw events (GNOME keeps the key for
+/// its overview and no window gets it). Pressed while the desktop player is in full screen, the video's frame
+/// becomes the desktop background; nothing is grabbed, so the overview still opens.
+#[cfg(target_os = "linux")]
+pub fn watch_super() {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xinput::{self, ConnectionExt as _};
+    use x11rb::protocol::xproto::ConnectionExt as _;
+    use x11rb::protocol::Event;
+    std::thread::Builder::new()
+        .name("coucou-super-key".into())
+        .spawn(move || {
+            let Ok((conn, screen)) = x11rb::connect(None) else { return };
+            let root = conn.setup().roots[screen].root;
+            let (min, max) = (conn.setup().min_keycode, conn.setup().max_keycode);
+            let Some(map) = conn.get_keyboard_mapping(min, max - min + 1).ok().and_then(|c| c.reply().ok()) else { return };
+            let per = (map.keysyms_per_keycode as usize).max(1);
+            // Super_L 0xffeb, Super_R 0xffec: the keycodes that carry them
+            let supers: Vec<u8> = (0..map.keysyms.len() / per)
+                .filter(|k| map.keysyms[k * per..(k + 1) * per].iter().any(|s| *s == 0xffeb || *s == 0xffec))
+                .map(|k| k as u8 + min)
+                .collect();
+            // the version must be asked first: below 2.1 raw events stop while another client holds a grab,
+            // which is exactly what the overview does
+            if conn.xinput_xi_query_version(2, 2).ok().and_then(|c| c.reply().ok()).is_none() {
+                crate::log::line("desktop wallpaper: no XInput 2, the Super key is not watched");
+                return;
+            }
+            let mask = xinput::EventMask { deviceid: xinput::Device::ALL_MASTER.into(), mask: vec![xinput::XIEventMask::RAW_KEY_PRESS] };
+            let selected = conn.xinput_xi_select_events(root, &[mask]).ok().and_then(|c| c.check().ok());
+            if selected.is_none() || supers.is_empty() {
+                crate::log::line("desktop wallpaper: the Super key could not be watched");
+                return;
+            }
+            crate::log::line("desktop wallpaper: watching the Super key");
+            let mut last: Option<std::time::Instant> = None;
+            while let Ok(ev) = conn.wait_for_event() {
+                let Event::XinputRawKeyPress(e) = ev else { continue };
+                if !supers.contains(&(e.detail as u8)) || last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
+                    continue;
+                }
+                last = Some(std::time::Instant::now());
+                let (on, left) = IMMERSIVE.lock().map(|g| *g).unwrap_or((false, None));
+                let full = in_full_screen(on, left.map(|t| t.elapsed()));
+                let shown = crate::desktop_player::window::is_shown();
+                let video = crate::desktop_player::video::is_active();
+                crate::log::line(format!("desktop wallpaper: Super pressed (full screen: {full}, player shown: {shown}, video: {video})"));
+                if full {
+                    tauri::async_runtime::spawn(run());
+                }
+            }
+        })
+        .ok();
+}
+
 #[tauri::command]
 pub async fn desktop_wallpaper_from_frame() -> Outcome {
     run().await
@@ -133,6 +207,15 @@ mod tests {
     fn every_capture_is_a_new_uri() {
         assert_ne!(frame_name(1), frame_name(2));
         assert_eq!(file_uri(Path::new("/home/a b/x/frame-5.png")), "file:///home/a%20b/x/frame-5.png");
+    }
+
+    #[test]
+    fn super_counts_in_full_screen_or_just_after_it() {
+        use std::time::Duration;
+        assert!(in_full_screen(true, None));
+        assert!(in_full_screen(false, Some(Duration::from_millis(100))), "the press itself left full screen");
+        assert!(!in_full_screen(false, Some(Duration::from_secs(3))));
+        assert!(!in_full_screen(false, None));
     }
 
     #[test]

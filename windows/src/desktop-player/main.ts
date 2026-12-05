@@ -123,7 +123,10 @@ function buildPanels() {
     isPlaying: () => track?.status === "Playing",
     hasTrack: () => !!track,
     log: (m) => void Bridge.log(m),
-    onChange: () => paintLyric(),
+    onChange: (on) => {
+      void Bridge.desktopImmersive(on);
+      paintLyric();
+    },
   });
   barView.root.querySelector(".dp-bar-actions")?.prepend(immersiveView.button);
 }

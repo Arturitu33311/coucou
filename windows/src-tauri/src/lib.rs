@@ -1627,6 +1627,7 @@ pub fn run() {
             desktop_player::video::desktop_video_pause,
             desktop_player::video::desktop_video_sync,
             desktop_player::wallpaper::desktop_wallpaper_from_frame,
+            desktop_player::wallpaper::desktop_immersive,
             sounds::custom_sounds,
             sounds::custom_sound,
             sounds::reveal_sounds_folder,
@@ -1720,6 +1721,8 @@ pub fn run() {
             // Which device is in use: Mochi and Coucou are drawn only there (rules shared with the phone).
             presence::start(&handle);
             desktop_player::visibility::start(handle.clone());
+            #[cfg(target_os = "linux")]
+            desktop_player::wallpaper::watch_super();
             // A Bluetooth block left from a run that died before lifting it.
             handoff::recover();
             // Handy (dictation) recording: the island says so. Event-driven, asleep otherwise.
