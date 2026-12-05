@@ -234,6 +234,11 @@ mod imp {
         }
         let start = video_time_for(position_now(position_s, playing, asked), video.offset) + SEEK_LEAD_S;
         let mut video = video;
+        // words animated into the picture say nothing in the title: a few frames are read, while the video opens
+        let on_picture = (!lyrics).then(|| {
+            let (t, a, id, off) = (title.trim().to_string(), artists.clone(), video.id.clone(), video.offset);
+            tauri::async_runtime::spawn(async move { videod::burned(&t, &a, off, &id).await })
+        });
         let mut opened = mpv::play_video(&video.url, wid, start).await;
         if opened.is_err() && current() {
             // the stream URL did not open (a 403 now and then): resolve a new one, once
@@ -267,14 +272,20 @@ mod imp {
                     });
                 }
                 lyrics = lyrics || mpv::video_has_subs().await;
-                if !lyrics {
-                    // words animated into the picture say nothing in the title: read a few frames, tell the page
-                    let (t, a, id, off) = (title.trim().to_string(), artists.clone(), video.id.clone(), video.offset);
-                    let app = app.clone();
+                if let Some(check) = on_picture.filter(|_| !lyrics) {
+                    let (t, app) = (title.trim().to_string(), app.clone());
                     tauri::async_runtime::spawn(async move {
-                        match videod::burned(&t, &a, off, &id).await {
-                            Ok(true) if current() => {
+                        match check.await {
+                            Ok(Ok(true)) if current() => {
                                 crate::log::line(format!("desktop video: {t}: the picture carries the lyrics"));
+                                let _ = app.emit(LYRICS_EVENT, ());
+                            }
+                            Ok(Err(e)) => crate::log::line(format!("desktop video: {t}: lyrics on the picture: {e}")),
+                            _ => {}
+                        }
+                    });
+                }
+                crate::log::line(format!("desktop video: {t}: the picture carries the lyrics"));
                                 let _ = app.emit(LYRICS_EVENT, ());
                             }
                             Ok(_) => {}

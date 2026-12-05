@@ -252,6 +252,7 @@ async function syncVideo(t: MusicTrack | null) {
   const seq = videoGate.next();
   videoPaused = null;
   setVideo(false);
+  drawnLyricsFor = "";
   pickedLyrics = false;
   setVideoLyrics(false, "");
   if (!t) {
@@ -262,7 +263,7 @@ async function syncVideo(t: MusicTrack | null) {
   const shown = await Bridge.desktopVideo(t.title, t.artists, t.lengthMs / 1000, musicPosition(t as MusicInfo) / 1000, playing);
   if (!videoGate.isCurrent(seq)) return;
   setVideo(!!shown?.shown);
-  pickedLyrics = !!shown?.shown && !!shown.lyrics;
+  pickedLyrics = !!shown?.shown && (!!shown.lyrics || drawnLyricsFor === key);
   setVideoLyrics(pickedLyrics, t.title);
   syncVideoPlay();
   syncVideoPosition();
@@ -290,6 +291,8 @@ function syncVideoTimer() {
 let videoHasLyrics = false;
 /** What the resolver said about the picked video (kept while the stream is down: it comes back the same). */
 let pickedLyrics = false;
+/** The song whose video was read as drawing the words: the answer can arrive before the video is on screen. */
+let drawnLyricsFor = "";
 function setVideoLyrics(on: boolean, title: string) {
   if (on === videoHasLyrics) return;
   videoHasLyrics = on;
@@ -653,7 +656,9 @@ async function main() {
   });
   // read off the picture a few seconds in: this video draws the words itself
   void onEvent("desktop-video-lyrics", () => {
-    if (!track || !root.classList.contains("has-video")) return;
+    if (!track) return;
+    drawnLyricsFor = videoKey;
+    if (!root.classList.contains("has-video")) return;
     pickedLyrics = true;
     setVideoLyrics(true, track.title);
   });

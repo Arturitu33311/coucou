@@ -15,7 +15,7 @@
 # lining up the two audio tracks, and a video that does not line up is not used.
 import array, json, math, operator, os, re, socket, subprocess, sys, threading, time, unicodedata
 import urllib.parse, urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 _getaddrinfo = socket.getaddrinfo
 socket.getaddrinfo = lambda *a, **k: sorted(_getaddrinfo(*a, **k), key=lambda i: i[0] != socket.AF_INET)
@@ -76,6 +76,18 @@ def views(r):
     except ValueError:
         return 0
     return int(n * {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[m.group(2).upper()])
+
+
+def split_artists(artists):
+    """Each artist on its own, then any joined text as it came. A song mirrored from the phone brings them all in
+    one ("Tito Double P, Peso Pluma"), which matches no channel."""
+    parts, whole = [], []
+    for a in artists or []:
+        pieces = [x.strip() for x in re.split(r"[,;]", a or "") if x.strip()]
+        parts += pieces
+        if len(pieces) > 1:
+            whole.append(a.strip())
+    return list(dict.fromkeys(parts + whole))
 
 
 def artist_hit(r, wanted, loose=False):
@@ -371,6 +383,11 @@ def selftest_pick():
     assert r2.burned(dict(ask, video="limpio"), lambda u, s: "VEVO", lambda t, a: lrc) is False
     assert r2.burned(dict(ask, video="negado"), lambda u, s: "", lambda t, a: lrc) is False and "negado" not in r2.cache["burned"]
     assert r2.burned(dict(ask, video="sin"), lambda u, s: "x", lambda t, a: "") is None
+    assert split_artists(["Tito Double P, Peso Pluma"]) == ["Tito Double P", "Peso Pluma", "Tito Double P, Peso Pluma"]
+    assert split_artists(["Fuerza Regida"]) == ["Fuerza Regida"] and split_artists(None) == []
+    joined = {"videoId": "x", "title": "7-3", "videoType": OFFICIAL, "duration_seconds": 190,
+              "artists": [{"name": "Peso Pluma"}, {"name": "Tito Double P"}]}
+    assert candidates([joined], "7-3", split_artists(["Tito Double P, Peso Pluma"]), 189)
     print("selftest: best official video first, lyric cuts last: ok")
 
 
@@ -434,24 +451,32 @@ def synced_lyrics(title, artists):
         return next((h["syncedLyrics"] for h in json.load(r) if h.get("syncedLyrics")), "")
 
 
+_OCR, _OCR_LOCK = [], threading.Lock()  # the reader, loaded once; one frame read at a time
+
+
 def frame_reader():
-    """A function(url, seconds) -> the text on that frame, or None when the OCR packages are not installed."""
+    """A function(url, seconds) -> the text on that frame, or None when the OCR packages are not installed.
+    Safe to call from several threads: the frames download side by side and are read one at a time."""
     try:
         import cv2
         import numpy
         from rapidocr_onnxruntime import RapidOCR
     except ImportError:
         return None
-    ocr = RapidOCR()
+    with _OCR_LOCK:
+        if not _OCR:
+            # lyrics are upright: skipping the angle classifier reads a quarter faster and finds the same
+            _OCR.append(RapidOCR(use_angle_cls=False))
 
     def read(url, seconds):
         png = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{seconds:.2f}", "-i", url, "-frames:v", "1",
                               "-vf", "scale=640:-1", "-f", "image2pipe", "-vcodec", "png", "-"],
-                             capture_output=True, timeout=60).stdout
+                             stdin=subprocess.DEVNULL, capture_output=True, timeout=60).stdout
         img = cv2.imdecode(numpy.frombuffer(png, numpy.uint8), cv2.IMREAD_COLOR) if png else None
         if img is None:
             return ""
-        found, _ = ocr(img)
+        with _OCR_LOCK:
+            found, _ = _OCR[0](img)
         return " ".join(item[1] for item in found or [])
 
     return read
@@ -649,13 +674,19 @@ class Resolver:
         if read is None:
             return None
         url, hits, tried, unread = self.stream(video), 0, 0, 0
-        for i, (at, text) in enumerate(lines):
-            if hits >= BURNED_HITS or hits + len(lines) - i < BURNED_HITS:
-                break
-            seen = read(url, at + float(req.get("offset") or 0.0) + BURNED_AFTER_S)
-            tried += 1
-            unread += not seen
-            hits += line_seen(text, seen)
+        offset = float(req.get("offset") or 0.0) + BURNED_AFTER_S
+        pool = ThreadPoolExecutor(4)
+        frames = {pool.submit(read, url, at + offset): text for at, text in lines}
+        try:
+            for done in as_completed(frames):
+                seen = done.result()
+                tried += 1
+                unread += not seen
+                hits += line_seen(frames[done], seen)
+                if hits >= BURNED_HITS or hits + len(lines) - tried < BURNED_HITS:
+                    break
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)  # the verdict does not wait for frames it no longer needs
         found = hits >= BURNED_HITS
         # frames that gave nothing at all may be a refused stream: only a "yes" or a mostly read "no" is kept
         if found or unread < tried:
@@ -707,6 +738,7 @@ def main():
 
     def handle(req):
         try:
+            req["artists"] = split_artists(req.get("artists"))
             if req.get("op") == "refine":
                 reply({"id": req.get("id"), "offset": r.refine(req)})
             elif req.get("op") == "burned":
