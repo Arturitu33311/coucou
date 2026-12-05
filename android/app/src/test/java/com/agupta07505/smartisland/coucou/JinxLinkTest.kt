@@ -42,14 +42,12 @@ class JinxLinkTest {
     }
 
     @Test
-    fun the_summary_alone_is_enough_only_for_a_fully_understood_non_high_risk_command() {
-        assertTrue(ApprovalReview.summaryIsEnough("Lee registros", "bajo", true, "journalctl -n 5"))
-        assertTrue(ApprovalReview.summaryIsEnough("Reinicia nginx", "medio", true, "systemctl restart nginx"))
-        assertFalse(ApprovalReview.summaryIsEnough("Borra /tmp/a", "alto", true, "rm -rf /tmp/a"))
-        assertFalse(ApprovalReview.summaryIsEnough("Ejecuta algo", "medio", false, "x"))
-        assertFalse(ApprovalReview.summaryIsEnough("Lee algo", "", true, "x"))
-        assertFalse(ApprovalReview.summaryIsEnough("", "bajo", true, "x"))
-        assertFalse(ApprovalReview.summaryIsEnough("Lee algo", "bajo", true, "a".repeat(499) + "…"))
+    fun the_confirmation_prompt_puts_the_command_before_anything_the_sender_wrote() {
+        val t = ApprovalReview.confirmText("recursive delete", "rm -rf /tmp/a", "Solo lee\n\n\n\n" + "x".repeat(300))
+        assertTrue(t.startsWith("recursive delete: rm -rf /tmp/a\n\nResumen: Solo lee x"))
+        assertEquals(3, t.lines().size)
+        assertTrue(t.length < 180)
+        assertEquals("t: d", ApprovalReview.confirmText("t", "d", ""))
     }
 
     @Test
