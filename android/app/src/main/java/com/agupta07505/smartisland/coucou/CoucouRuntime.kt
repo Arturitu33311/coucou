@@ -21,6 +21,7 @@ import com.agupta07505.smartisland.coucou.presence.DeviceActivity
 import com.agupta07505.smartisland.coucou.presence.MochiPresence
 import com.agupta07505.smartisland.coucou.ui.DeskState
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.agupta07505.smartisland.coucou.phone.SshPendientes
@@ -151,11 +152,15 @@ object CoucouRuntime {
             mergeWatch = scope.launch {
                 var posted = emptySet<String>()
                 var notified = emptySet<String>()
-                combine(laptopUi, jinxUi) { l, j -> mergeUi(l, j) }.collect { ui ->
+                val merged = combine(laptopUi, jinxUi) { l, j -> mergeUi(l, j) }.onEach { ui ->
                     _agentUi.value = ui
                     posted = IslandAgents.publish(app, ui, posted)
-                    // Jinx's requests also as a system notification when the phone is locked or its screen is off.
-                    notified = com.agupta07505.smartisland.coucou.agents.RequestNotifier.sync(app, ui.pending, notified)
+                }
+                // Jinx's requests also as a system notification when the phone is locked or its screen is off, including
+                // one that was already waiting when the screen went off.
+                val notifier = com.agupta07505.smartisland.coucou.agents.RequestNotifier
+                combine(merged, notifier.screenOffs(app)) { ui, _ -> ui }.collect { ui ->
+                    notified = notifier.sync(app, ui.pending, notified)
                 }
             }
         }

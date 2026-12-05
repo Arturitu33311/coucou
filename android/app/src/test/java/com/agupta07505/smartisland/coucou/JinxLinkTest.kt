@@ -71,6 +71,10 @@ class JinxLinkTest {
         assertTrue(com.agupta07505.smartisland.coucou.agents.RequestNotifier.wanted(j, asleep = true))
         assertFalse("the island is enough while the phone is in use", com.agupta07505.smartisland.coucou.agents.RequestNotifier.wanted(j, asleep = false))
         assertFalse("Claude Code's requests keep their old behaviour", com.agupta07505.smartisland.coucou.agents.RequestNotifier.wanted(laptop, asleep = true))
+        val notifier = com.agupta07505.smartisland.coucou.agents.RequestNotifier
+        assertEquals("in use: nothing is posted, so nothing is marked as notified", emptyList<Any>(), notifier.toPost(listOf(j), emptySet(), asleep = false))
+        assertEquals("the screen goes off while it still waits", listOf(j), notifier.toPost(listOf(j), emptySet(), asleep = true))
+        assertEquals("and only once", emptyList<Any>(), notifier.toPost(listOf(j), setOf(j.id), asleep = true))
     }
 
     @Test
