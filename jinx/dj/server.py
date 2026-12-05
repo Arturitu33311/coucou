@@ -31,8 +31,8 @@ TTS_MODEL = "eleven_v4_turbo"
 # The order the owner asked for: free models, then the server's own Claude Code, then the cheapest paid model.
 FREE_MODELS = os.environ.get("DJ_FREE_MODELS", "particle-ai/particle-1:free,baidu/ernie-5.5-flash-preview:free").split(",")
 # All the free ones together get this long: slower than that, the phone's owner thinks the DJ is broken.
-FREE_BUDGET_S = float(os.environ.get("DJ_FREE_BUDGET", "20"))
-FREE_REST_S = 30 * 60  # a free model that failed or was too slow is not waited for again until then
+FREE_BUDGET_S = float(os.environ.get("DJ_FREE_BUDGET", "5"))  # they mostly miss it: never keep the listener waiting
+FREE_REST_S = 2 * 60 * 60  # a free model that failed or was too slow is not waited for again until then
 PAID_MODEL = os.environ.get("DJ_PAID_MODEL", "anthropic/claude-haiku-5.5")  # empty: never pay
 CLAUDE_BIN = "/home/alan/.local/bin/claude"
 DAILY_CAP = int(os.environ.get("DJ_DAILY_CHARS", "6000"))
