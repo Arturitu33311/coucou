@@ -18,11 +18,18 @@ class NotasUploadQueueTest {
         var chunkCode = 200
         var down = false
         var crear: String? = "S1"
-        override fun crearSesion(materia: String, titulo: String): String? { if (down) throw IOException("down"); log += "crear"; return crear }
+        var creadaVista = 0L
+        var cidVisto = ""
+        var codigoPorSesion = mapOf<String, Int>()
+        override fun crearSesion(materia: String, titulo: String, creada: Long, cid: String): String? {
+            if (down) throw IOException("down")
+            log += "crear"; creadaVista = creada; cidVisto = cid
+            return crear
+        }
         override fun subirChunk(sid: String, i: Int, pista: Int, file: File): Int {
             if (down) throw IOException("down")
             if (failChunks > 0) { failChunks--; throw IOException("flaky") }
-            log += "chunk:$sid:$i:$pista"; return chunkCode
+            log += "chunk:$sid:$i:$pista"; return codigoPorSesion[sid] ?: chunkCode
         }
         override fun marcar(sid: String, t: Int): Int { if (down) throw IOException("down"); log += "marca:$sid:$t"; return 200 }
         override fun terminar(sid: String): Int { if (down) throw IOException("down"); log += "terminar:$sid"; return 200 }
@@ -105,5 +112,34 @@ class NotasUploadQueueTest {
     @Test fun parsesChunkNames() {
         assertEquals(12 to 2, UploadQueue.parseChunk(UploadQueue.chunkName(12, 2)))
         assertEquals(null, UploadQueue.parseChunk("000001-1.m4a.part"))
+    }
+
+    @Test fun aRejectedChunkIsSetAsideAndNeverBlocksTheQueue() {
+        val f = Fake().apply { codigoPorSesion = mapOf("A" to 409) }; val q = queue(f)
+        val a = session(q, "A", UploadQueue.chunkName(0, 1), UploadQueue.TERMINAR)
+        session(q, "B", UploadQueue.chunkName(0, 1))
+        assertTrue(q.drain())
+        assertTrue("chunk:B:0:1" in f.log)
+        assertTrue(File(a, UploadQueue.chunkName(0, 1) + UploadQueue.RECHAZADO).exists()) // the audio is kept
+        assertEquals(0, q.pendingCount())
+    }
+
+    @Test fun aServerErrorInOneSessionStillUploadsTheOthers() {
+        val f = Fake().apply { codigoPorSesion = mapOf("A" to 500) }; val q = queue(f)
+        session(q, "A", UploadQueue.chunkName(0, 1)).setLastModified(1000)
+        session(q, "B", UploadQueue.chunkName(0, 1))
+        assertFalse(q.drain())
+        assertTrue("chunk:B:0:1" in f.log)
+        assertEquals(1, q.pendingCount())
+    }
+
+    @Test fun sendsWhenTheClassWasRecordedNotWhenItWasUploaded() {
+        val f = Fake(); val q = queue(f)
+        val d = q.newSessionDir()
+        File(d, "meta.txt").writeText("Fisica\nClase\n")
+        File(d, UploadQueue.chunkName(0, 1)).writeText("x")
+        assertTrue(q.drain())
+        assertEquals(d.name.removePrefix(UploadQueue.PEND).toLong() / 1000, f.creadaVista)
+        assertEquals(d.name, f.cidVisto)
     }
 }

@@ -38,6 +38,10 @@ data class NotasEstado(
     val marcas: Int = 0,
     val error: String? = null,
     val segundoMicActivo: Boolean = false,
+    /** 0..100, the loudest sample of the last second. */
+    val nivel: Int = 0,
+    /** A whole minute without any sound: the microphone is probably taken or covered. */
+    val mudo: Boolean = false,
 )
 
 object NotasBus {
@@ -55,8 +59,8 @@ object NotasCola {
 }
 
 /**
- * Records a class in the background (foreground service, microphone type) in 10 s AAC segments, and uploads them as it goes.
- * Segments are closed and a new one opened every 10 s, so there is a gap of a few milliseconds between two files.
+ * Records a class in the background (foreground service, microphone type) in 30 s AAC segments, and uploads them as it goes.
+ * Segments are closed and a new one opened every 30 s, so there is a gap of a few milliseconds between two files.
  */
 class NotasService : Service() {
     private lateinit var work: HandlerThread
@@ -120,6 +124,7 @@ class NotasService : Service() {
         val segundo = intent.getBooleanExtra(EXTRA_SEGUNDO, false)
         if (materia.isNotBlank()) NotasArranque.recordar(this, materia)
         inicio = SystemClock.elapsedRealtime()
+        silencio.reiniciar()
         marks = 0
         idx = 0
         finishing = false
@@ -129,7 +134,14 @@ class NotasService : Service() {
             File(it, "meta.txt").writeText(materia + "\n" + titulo + "\n")
             File(it, UploadQueue.ACTIVA).writeText("1")
         }
-        startForegroundCompat(buildNotification(true))
+        try {
+            startForegroundCompat(buildNotification(true))
+        } catch (e: Exception) { // Android refused the microphone service (started from the background)
+            dir?.deleteRecursively()
+            NotasBus.update { it.copy(error = getString(R.string.notas_rec_failed)) }
+            stopSelf()
+            return
+        }
         wake = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "coucou:notas").apply { acquire(6 * 60 * 60 * 1000L) }
         watchNetwork()
@@ -137,10 +149,40 @@ class NotasService : Service() {
         NotasBus.update { NotasEstado(grabando = true, inicio = inicio, pendientes = NotasCola.get(this).pendingCount()) }
         NotasTileService.refresh(this)
         handler.post { openSegment(segundo) }
+        handler.postDelayed(escuchar, 1000)
         kick()
         handler.postDelayed(object : Runnable {
             override fun run() { if (recording) { notify(buildNotification(true)); handler.postDelayed(this, 5000) } }
         }, 5000)
+    }
+
+    private val silencio = DetectorSilencio()
+
+    /** Once a second: how loud it is, and a loud warning if the microphone has been dead for a minute. */
+    private val escuchar = object : Runnable {
+        override fun run() {
+            if (!recording) return
+            val amp = runCatching { rec1?.maxAmplitude ?: 0 }.getOrDefault(0)
+            if (silencio.muestra(amp)) avisarMudo()
+            NotasBus.update { it.copy(nivel = (amp * 100 / 32767).coerceIn(0, 100), mudo = silencio.mudo) }
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun avisarMudo() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_AVISO, getString(R.string.notas_channel_warn), NotificationManager.IMPORTANCE_HIGH),
+        )
+        nm.notify(
+            NOTIF_ID + 1,
+            NotificationCompat.Builder(this, CHANNEL_AVISO)
+                .setSmallIcon(R.drawable.ic_stat_smart_island)
+                .setContentTitle(getString(R.string.notas_silent_title))
+                .setContentText(getString(R.string.notas_silent_text))
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 
     private var segundoMic = false
@@ -240,7 +282,11 @@ class NotasService : Service() {
             val q = NotasCola.get(this)
             val ok = q.drain { publishPending(q) }
             publishPending(q)
-            if (ok && !recording && q.pendingCount() == 0) stopSelfFromWork()
+            if (!recording) {
+                // what could not be sent is left to the system, which retries when there is network
+                if (!ok) NotasReintentoService.programar(this)
+                stopSelfFromWork()
+            }
         }
     }
 
@@ -310,8 +356,9 @@ class NotasService : Service() {
 
     companion object {
         const val CHANNEL = "notas"
+        const val CHANNEL_AVISO = "notas_aviso"
         const val NOTIF_ID = 5281
-        const val SEGMENT_MS = 10_000L
+        const val SEGMENT_MS = 30_000L
         const val ACTION_START = "com.agupta07505.smartisland.notas.START"
         const val ACTION_STOP = "com.agupta07505.smartisland.notas.STOP"
         const val ACTION_MARK = "com.agupta07505.smartisland.notas.MARK"

@@ -1,6 +1,12 @@
 package com.agupta07505.smartisland.ui.sections
 
 import android.Manifest
+import com.agupta07505.smartisland.coucou.notas.SesionInfo
+import com.agupta07505.smartisland.coucou.notas.NotasArranque
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.clickable
+import android.net.Uri
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
@@ -59,15 +65,21 @@ fun NotasSection() {
     var segundoMic by remember { mutableStateOf(false) }
     var permisoNegado by remember { mutableStateOf(false) }
     var ahora by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    var sesiones by remember { mutableStateOf<List<SesionInfo>>(emptyList()) }
 
     // On entering: what class is on now (preselects the subject) and the subject list. Also resend what is left on disk.
     LaunchedEffect(Unit) {
+        materias = NotasArranque.materiasGuardadas(context)
+        materia = NotasArranque.materiaInicial(null, NotasArranque.ultima(context), materias)
+        val porDefecto = materia
         withContext(Dispatchers.IO) {
             val api = NotasApi()
-            runCatching { api.materias() }.onSuccess { materias = it; offline = false }.onFailure { offline = true }
+            runCatching { api.materias() }
+                .onSuccess { materias = it; offline = false; NotasArranque.guardarMaterias(context, it) }
+                .onFailure { offline = true }
             runCatching { api.claseAhora() }.onSuccess { c ->
                 clase = c
-                if (c != null && materia.isBlank()) materia = c.materia
+                if (c != null && materia == porDefecto) materia = c.materia
             }
             if (!NotasBus.estado.value.grabando) {
                 val q = NotasCola.get(context)
@@ -78,6 +90,10 @@ fun NotasSection() {
                 NotasBus.update { it.copy(pendientes = q.pendingCount()) }
             }
         }
+    }
+    // The last classes and how each one went; read again when a recording stops or the queue empties.
+    LaunchedEffect(estado.grabando, estado.pendientes) {
+        withContext(Dispatchers.IO) { runCatching { NotasApi().sesiones() }.onSuccess { sesiones = it.take(8) } }
     }
     LaunchedEffect(estado.grabando) {
         while (estado.grabando) { ahora = SystemClock.elapsedRealtime(); delay(500) }
@@ -182,6 +198,17 @@ fun NotasSection() {
         }
 
         if (estado.grabando) {
+            LinearProgressIndicator(progress = { estado.nivel / 100f }, modifier = Modifier.fillMaxWidth())
+            if (estado.mudo) {
+                Text(
+                    stringResource(R.string.notas_silent_text),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+
+        if (estado.grabando) {
             OutlinedButton(
                 onClick = { NotasService.send(context, NotasService.ACTION_MARK) },
                 modifier = Modifier.fillMaxWidth(),
@@ -210,5 +237,38 @@ fun NotasSection() {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        if (sesiones.isNotEmpty()) {
+            Text(stringResource(R.string.notas_recent), style = MaterialTheme.typography.titleSmall)
+            sesiones.forEach { ses ->
+                val lista = ses.estado == "lista"
+                val estadoTexto = stringResource(
+                    when (ses.estado) {
+                        "lista" -> R.string.notas_state_ready
+                        "error" -> R.string.notas_state_error
+                        "grabando" -> R.string.notas_state_recording
+                        "pendiente_resumen" -> R.string.notas_state_waiting
+                        else -> R.string.notas_state_working
+                    },
+                )
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = lista) {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(NotasApi().urlPdf(ses.id))))
+                            }
+                        }
+                        .padding(vertical = 6.dp),
+                ) {
+                    Text("${ses.materia} · ${ses.creada}", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        estadoTexto + (ses.error?.takeIf { !lista }?.let { ": " + it.take(120) } ?: ""),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (ses.estado == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }

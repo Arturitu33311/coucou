@@ -8,8 +8,10 @@ import java.net.URL
 
 data class ClaseAhora(val materia: String, val fin: String?, val salon: String?)
 
+data class SesionInfo(val id: String, val materia: String, val creada: String, val estado: String, val error: String?)
+
 /** HTTP client of the notes server (Tailscale). Blocking: call it from a background thread. */
-class NotasApi(private val base: String = BASE) : NotasUploader {
+class NotasApi(private val base: String = BASE, private val esperaMs: Int = 8000) : NotasUploader {
 
     fun materias(): List<String> {
         val arr = JSONObject(getText("$base/api/config")).optJSONArray("materias") ?: return emptyList()
@@ -30,8 +32,14 @@ class NotasApi(private val base: String = BASE) : NotasUploader {
         return ClaseAhora(m, o.optString("fin").ifBlank { null }, o.optString("salon").ifBlank { null })
     }
 
-    override fun crearSesion(materia: String, titulo: String): String? {
-        val body = JSONObject().put("materia", materia).put("titulo", titulo).toString().toByteArray()
+    /** The latest recordings and how the server did with each. */
+    fun sesiones(): List<SesionInfo> = leerSesiones(getText("$base/api/sesiones"))
+
+    fun urlPdf(sid: String): String = "$base/api/sesiones/$sid/pdf"
+
+    override fun crearSesion(materia: String, titulo: String, creada: Long, cid: String): String? {
+        val body = JSONObject().put("materia", materia).put("titulo", titulo).put("creada", creada).put("cid", cid)
+            .toString().toByteArray()
         val (code, text) = post("$base/api/sesiones", body, "application/json")
         return if (code == 200 || code == 201) JSONObject(text).optString("id").ifBlank { null } else null
     }
@@ -48,8 +56,8 @@ class NotasApi(private val base: String = BASE) : NotasUploader {
     private fun getText(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
-            c.connectTimeout = 8000
-            c.readTimeout = 8000
+            c.connectTimeout = esperaMs
+            c.readTimeout = esperaMs
             if (c.responseCode != 200) throw IOException("HTTP " + c.responseCode)
             return c.inputStream.bufferedReader().use { it.readText() }
         } finally {
@@ -76,6 +84,17 @@ class NotasApi(private val base: String = BASE) : NotasUploader {
     }
 
     companion object {
+        fun leerSesiones(json: String): List<SesionInfo> {
+            val arr = org.json.JSONArray(json)
+            return (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                SesionInfo(
+                    o.optString("id"), o.optString("materia"), o.optString("creada"), o.optString("estado"),
+                    if (o.isNull("error")) null else o.optString("error").ifBlank { null },
+                )
+            }
+        }
+
         const val BASE = "https://server.tail3dac6b.ts.net:5281"
     }
 }

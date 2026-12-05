@@ -5,8 +5,11 @@ import java.io.IOException
 
 /** What the queue needs from the notes server. Calls return the HTTP status; a network failure throws IOException. */
 interface NotasUploader {
-    /** POST /api/sesiones. Returns the new session id, or null if the server did not accept it. */
-    fun crearSesion(materia: String, titulo: String): String?
+    /**
+     * POST /api/sesiones. `creada` is when the class was recorded (epoch seconds) and `cid` identifies this recording, so a
+     * lost answer does not open a second session. Returns the new session id, or null if the server did not accept it.
+     */
+    fun crearSesion(materia: String, titulo: String, creada: Long, cid: String): String?
     fun subirChunk(sid: String, i: Int, pista: Int, file: File): Int
     fun marcar(sid: String, t: Int): Int
     fun terminar(sid: String): Int
@@ -50,13 +53,23 @@ class UploadQueue(
         }
     }
 
-    /** True when the whole drain finished. Each request is tried up to maxAttempts times with exponential backoff. */
+    private class SinRed : IOException()
+
+    /**
+     * True when nothing is left to retry. One broken session never holds back the others; only a dead network stops the
+     * drain. Each request is tried up to maxAttempts times with exponential backoff.
+     */
     fun drain(onProgress: () -> Unit = {}): Boolean = synchronized(lock) {
+        var todo = true
         for (dir in sessionDirs()) {
-            val sid = sidOf(dir) ?: createRemote(dir) ?: return false
-            if (!drainSession(dir, sid, onProgress)) return false
+            try {
+                val sid = sidOf(dir) ?: createRemote(dir)
+                if (sid == null || !drainSession(dir, sid, onProgress)) todo = false
+            } catch (_: SinRed) {
+                return false
+            }
         }
-        true
+        todo
     }
 
     /** The server id of a session: the folder name, or `sid.txt` inside a `pend-*` folder once it was created. */
@@ -66,43 +79,63 @@ class UploadQueue(
     // The folder keeps its name (the recorder is writing inside it); only sid.txt records the id.
     private fun createRemote(dir: File): String? {
         val meta = File(dir, "meta.txt").takeIf { it.exists() }?.readLines().orEmpty()
-        val sid = withRetry { uploader.crearSesion(meta.getOrElse(0) { "" }, meta.getOrElse(1) { "" }) }
+        val creada = dir.name.removePrefix(PEND).toLongOrNull()?.div(1000) ?: (dir.lastModified() / 1000)
+        val sid = withRetry { uploader.crearSesion(meta.getOrElse(0) { "" }, meta.getOrElse(1) { "" }, creada, dir.name) }
         if (sid.isNullOrBlank()) return null
         File(dir, SID).writeText(sid)
         return sid
     }
 
+    /** A 4xx will answer the same forever (except a timeout or a rate limit): do not retry it, do not block on it. */
+    private fun rechazo(code: Int?) = code != null && code in 400..499 && code != 408 && code != 429
+
     private fun drainSession(dir: File, sid: String, onProgress: () -> Unit): Boolean {
+        var todo = true
         val files = dir.listFiles().orEmpty()
         for (f in files.filter { it.name.endsWith(".m4a") }.sortedBy { it.name }) {
             val parsed = parseChunk(f.name)
             if (parsed == null) { f.delete(); continue }
-            if (withRetry { uploader.subirChunk(sid, parsed.first, parsed.second, f) } != 200) return false
-            f.delete(); onProgress()
+            val code = withRetry { uploader.subirChunk(sid, parsed.first, parsed.second, f) }
+            when {
+                code == 200 -> f.delete()
+                rechazo(code) -> f.renameTo(File(dir, f.name + RECHAZADO)) // the audio stays on the phone
+                else -> return false
+            }
+            onProgress()
         }
         for (m in files.filter { it.name.endsWith(".mark") }.sortedBy { it.name }) {
             val t = m.readText().trim().toIntOrNull()
             if (t == null) { m.delete(); continue }
-            if (withRetry { uploader.marcar(sid, t) } != 200) return false
-            m.delete(); onProgress()
+            val code = withRetry { uploader.marcar(sid, t) }
+            // a bookmark is never worth holding the class back
+            if (code == 200 || rechazo(code)) { m.delete(); onProgress() } else todo = false
         }
         // .activa: the recorder is still writing here, do not close the session under it
         if (File(dir, TERMINAR).exists() && !File(dir, ACTIVA).exists()) {
-            if (withRetry { uploader.terminar(sid) } != 200) return false
+            val code = withRetry { uploader.terminar(sid) }
+            if (code != 200 && !rechazo(code)) return false
+            if (dir.listFiles().orEmpty().any { it.name.endsWith(RECHAZADO) }) File(dir, TERMINAR).delete()
+            else dir.deleteRecursively()
             onProgress()
-            dir.deleteRecursively()
         }
-        return true
+        return todo
     }
 
-    /** First success (HTTP 200 or a session id) or the last failed result once every attempt is used. */
+    /** First success (HTTP 200 or a session id), else the last answer. Throws SinRed if the server never answered. */
     private fun <T> withRetry(call: () -> T?): T? {
         var last: T? = null
+        var hubo = false
         for (attempt in 0 until maxAttempts) {
             if (attempt > 0) sleeper(baseDelayMs shl (attempt - 1))
-            last = try { call() } catch (_: IOException) { null }
-            if (last == 200 || last is String) return last
+            try {
+                last = call()
+                hubo = true
+            } catch (_: IOException) {
+                continue
+            }
+            if (last == 200 || last is String || (last is Int && rechazo(last as Int))) return last
         }
+        if (!hubo) throw SinRed()
         return last
     }
 
@@ -114,6 +147,7 @@ class UploadQueue(
         const val PEND = "pend-"
         const val ACTIVA = ".activa"
         const val SID = "sid.txt"
+        const val RECHAZADO = ".rechazado"
         fun chunkName(i: Int, pista: Int) = "%06d-%d.m4a".format(i, pista)
         fun parseChunk(name: String): Pair<Int, Int>? {
             val m = Regex("""(\d+)-(\d)\.m4a""").matchEntire(name) ?: return null
