@@ -53,6 +53,16 @@ class Archivos(unittest.TestCase):
             self.assertEqual(ajeno.read_text(), "intacto")
 
 
+class Orden(unittest.TestCase):
+    def test_correcto_entre_el_video_y_el_reproductor(self):
+        self.assertFalse(r.mal_ordenado(["video", "fondo", "repro"], "fondo", "repro", "video"))
+        self.assertFalse(r.mal_ordenado(["fondo"], "fondo", None, None))
+
+    def test_tapado_por_el_video_o_encima_del_reproductor(self):
+        self.assertTrue(r.mal_ordenado(["fondo", "video", "repro"], "fondo", "repro", "video"))
+        self.assertTrue(r.mal_ordenado(["video", "repro", "fondo"], "fondo", "repro", "video"))
+
+
 class Listas(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

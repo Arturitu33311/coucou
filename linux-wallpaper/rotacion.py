@@ -15,6 +15,7 @@ import fcntl
 import glob
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -105,6 +106,14 @@ def siguiente(fondos, actual, rotos):
     return None
 
 
+def mal_ordenado(pila, fondo, reproductor, video):
+    """`pila` de abajo arriba. Bien: video de Coucou < fondo < reproductor."""
+    if fondo not in pila:
+        return False
+    i = pila.index(fondo)
+    return (reproductor in pila and pila.index(reproductor) < i) or (video in pila and pila.index(video) > i)
+
+
 # ── lo que toca el escritorio ──────────────────────────────────────────────────
 
 def sh(*args, timeout=5):
@@ -153,13 +162,26 @@ def lanzar(fondo, fps):
     time.sleep(3)  # las escenas que el motor no sabe leer mueren aquí
     if p.poll() is not None:
         return None
-    ordenar(ventana)
+    p.ventana = int(ventana)
+    ordenar(p.ventana)
     return p
+
+
+def de_coucou(nombre):
+    ids = sh("xdotool", "search", "--onlyvisible", "--name", "^%s$" % nombre).split()
+    return int(ids[-1]) if ids else None
+
+
+def vigilar_orden(p):
+    """Coucou puede volver a subir su video por encima: se repone el orden solo cuando está mal."""
+    pila = [int(x, 16) for x in re.findall(r"0x[0-9a-f]+", sh("xprop", "-root", "_NET_CLIENT_LIST_STACKING"))]
+    if mal_ordenado(pila, p.ventana, de_coucou("Coucou desktop"), de_coucou("Coucou video")):
+        ordenar(p.ventana)
 
 
 def ordenar(fondo):
     """De abajo arriba: video de Coucou, el fondo, el reproductor de Coucou."""
-    sh("xdotool", "windowraise", fondo)
+    sh("xdotool", "windowraise", str(fondo))
     for reproductor in sh("xdotool", "search", "--onlyvisible", "--name", "^Coucou desktop$").split():
         sh("xdotool", "windowraise", reproductor)
 
@@ -262,6 +284,8 @@ def servicio():
                         break
                     rotos.add(elegido)
                     log("no arranca, lo salto: %s" % elegido)
+            elif proceso is not None:
+                vigilar_orden(proceso)
             time.sleep(2)
     finally:
         parar(proceso)
