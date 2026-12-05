@@ -61,6 +61,14 @@ class Tapado(unittest.TestCase):
         self.assertFalse(r.tapado(["repro"], "repro", None))
 
 
+class Perfil(unittest.TestCase):
+    def test_sin_nota_vale_el_nombre_de_la_sesion(self):
+        sin = Path("/no/existe")
+        self.assertEqual(r.perfil(sin, {"DESKTOP_SESSION": "work"}), "work")
+        self.assertEqual(r.perfil(sin, {"DESKTOP_SESSION": "ubuntu"}), "daily")
+        self.assertEqual(r.perfil(sin, {}), "daily")
+
+
 class Nota(unittest.TestCase):
     def test_anota_la_ventana_y_la_borra(self):
         with tempfile.TemporaryDirectory() as d:

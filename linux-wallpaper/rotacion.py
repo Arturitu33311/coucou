@@ -237,11 +237,15 @@ def leer_config():
         return POR_DEFECTO
 
 
-def perfil():
+def perfil(nota=Path("/tmp/zorin-profile"), entorno=os.environ):
+    """El perfil de la sesion. La nota la borra apply-profile.sh al terminar de arrancar: queda el nombre de la sesion."""
     try:
-        return Path("/tmp/zorin-profile").read_text().strip() or "daily"
+        if texto := nota.read_text().strip():
+            return texto
     except OSError:
-        return "daily"
+        pass
+    sesion = entorno.get("DESKTOP_SESSION", "")
+    return sesion if sesion in POR_DEFECTO["profiles"] else "daily"
 
 
 def abrir_propio(ruta):
