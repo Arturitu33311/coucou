@@ -86,6 +86,23 @@ class Cadena(unittest.TestCase):
         self.assertEqual(dj.block(PEDIDO)["tracks"], [{"title": "A", "artist": "B"}])
         self.assertEqual(usados, ["lento", "claude"], "sin plazo ya no se prueba otro gratis")
 
+    def test_un_gratis_que_fallo_se_deja_descansar(self):
+        usados = []
+        def caido(p):
+            usados.append("gratis")
+            raise OSError("429")
+        def claude(p):
+            usados.append("claude")
+            return respuesta([{"title": "A", "artist": "B"}])
+        dj = self.dj(caido, claude)
+        dj.free = {"m0"}
+        dj.block(PEDIDO)
+        dj.block(PEDIDO)
+        self.assertEqual(usados, ["gratis", "claude", "claude"])
+        dj.resting["m0"] = 0  # pasado el descanso se vuelve a probar
+        dj.block(PEDIDO)
+        self.assertEqual(usados[-2:], ["gratis", "claude"])
+
     def test_si_todos_fallan_es_error(self):
         with self.assertRaises(ValueError):
             self.dj(lambda p: "x", lambda p: "y").block(PEDIDO)

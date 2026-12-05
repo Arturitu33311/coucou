@@ -32,6 +32,7 @@ TTS_MODEL = "eleven_v4_turbo"
 FREE_MODELS = os.environ.get("DJ_FREE_MODELS", "particle-ai/particle-1:free,baidu/ernie-5.5-flash-preview:free").split(",")
 # All the free ones together get this long: slower than that, the phone's owner thinks the DJ is broken.
 FREE_BUDGET_S = float(os.environ.get("DJ_FREE_BUDGET", "20"))
+FREE_REST_S = 30 * 60  # a free model that failed or was too slow is not waited for again until then
 PAID_MODEL = os.environ.get("DJ_PAID_MODEL", "anthropic/claude-haiku-5.5")  # empty: never pay
 CLAUDE_BIN = "/home/alan/.local/bin/claude"
 DAILY_CAP = int(os.environ.get("DJ_DAILY_CHARS", "6000"))
@@ -139,6 +140,7 @@ class Dj:
         self.state, self.tts, self.cap, self.today = Path(state), tts, daily_cap, today
         self.askers = ask if isinstance(ask, list) else [("model", ask)]  # [(name, function)], tried in order
         self.free, self.budget = set(), FREE_BUDGET_S  # names that share the time budget
+        self.resting = {}  # free model -> when to try it again
         (self.state / "audio").mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.Lock()
 
@@ -177,7 +179,7 @@ class Dj:
         free_until = time.monotonic() + self.budget
         for name, ask in self.askers:
             left = free_until - time.monotonic() if name in self.free else None
-            if left is not None and left <= 0:
+            if left is not None and (left <= 0 or time.monotonic() < self.resting.get(name, 0)):
                 continue
             started = time.monotonic()
             try:
@@ -185,6 +187,8 @@ class Dj:
                 print("dj: picked by %s in %.0f s" % (name, time.monotonic() - started), file=sys.stderr, flush=True)
                 return picked
             except Exception as e:  # noqa: BLE001
+                if name in self.free:
+                    self.resting[name] = time.monotonic() + FREE_REST_S
                 print("dj: %s failed after %.0f s: %s" % (name, time.monotonic() - started, str(e)[:100]),
                       file=sys.stderr, flush=True)
         raise ValueError("no model could pick")
