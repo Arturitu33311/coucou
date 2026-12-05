@@ -39,6 +39,7 @@ DAILY_CAP = int(os.environ.get("DJ_DAILY_CHARS", "6000"))
 SECRETS_BIN = "/home/alan/.hermes/hermes-agent/venv/bin/hermes-secrets"
 ACTIVITIES = ("class", "study", "code", "game", "free")
 MAX_BODY = 64 * 1024
+MAX_RECENT = 120  # heard or already proposed lately: none of them comes back
 MAX_INTRO = 260
 
 PERSONA = """Eres Jinx haciendo de DJ en la app de música de Alan. Hablas español de México, con chispa y cercanía,
@@ -91,7 +92,7 @@ def clean_request(body) -> dict:
     return {"hour": hour, "weekday": weekday, "activity": activity, "request": _text(body.get("request"), 200),
             "taste": {"artists": [a for a in (_text(x, 120) for x in artists[:30]) if a],
                       "liked": _songs(taste.get("liked"), 60)},
-            "recent": _songs(body.get("recent"), 40), "skipped": _songs(body.get("skipped"), 40)}
+            "recent": _songs(body.get("recent"), MAX_RECENT), "skipped": _songs(body.get("skipped"), 40)}
 
 
 def parse_model(raw: str, req: dict) -> tuple[str, list[dict]]:

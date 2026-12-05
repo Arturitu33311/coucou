@@ -22,7 +22,7 @@ class Entrada(unittest.TestCase):
     def test_recorta_y_rechaza(self):
         p = s.clean_request({**PEDIDO, "request": "x" * 999, "recent": [{"title": "t", "artist": "a"}] * 500})
         self.assertEqual(len(p["request"]), 200)
-        self.assertEqual(len(p["recent"]), 40)
+        self.assertEqual(len(p["recent"]), 120)
         for malo in ([], {"hour": 99}, {**PEDIDO, "activity": "Clase de calculo con Juan"}):
             with self.assertRaises(ValueError):
                 s.clean_request(malo)
