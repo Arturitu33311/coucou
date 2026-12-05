@@ -41,9 +41,12 @@ LYRIC_WORDS = ["lyric", "lyrics", "letra", "letras", "con letra", "traducida", "
 # in the channel's NAME as a substring ("KaraokeCentral", "SingKing Karaoke", "LyricsHD").
 BURNED_WORDS = ["karaoke", "sing along", "instrumental con letra"]
 BURNED_CHANNEL = ("karaoke", "lyrics")
+# Names of the official upload itself, not of another cut.
+OFFICIAL_EDITS = ["radio edit", "official version", "version oficial"]
+OFFICIAL = "MUSIC_VIDEO_TYPE_OMV"
 # Audio-only stills, covers and visualizers: also last resort.
 WEAK_WORDS = ["audio", "cover", "visualizer", "visualiser"]
-PICKS_VERSION = "v3|"  # cache key prefix: a change of the scoring drops what older versions remembered
+PICKS_VERSION = "v4|"  # cache key prefix: a change of the scoring drops what older versions remembered
 SAME_LENGTH_S = 5      # this close to the song's length: same timeline, offset 0
 MAX_INTRO_S = 120      # a longer official video is lined up by its audio, up to this much extra
 MIN_CORR = 0.40        # the alignment's band correlation must reach this (true pairs 0.59-0.99, other songs <= 0.25)
@@ -124,15 +127,23 @@ def candidates(results, title, artists, length_s, loose=False):
             continue
         if not loose and r.get("videoType") not in ("MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC"):
             continue
-        if any(has_words(w, rt) and not has_words(w, own) for w in NOT_THE_VIDEO):
+        official = r.get("videoType") == OFFICIAL
+        cut = rt
+        for phrase in OFFICIAL_EDITS if official else []:
+            cut = cut.replace(phrase, "")
+        if any(has_words(w, cut) and not has_words(w, own) for w in NOT_THE_VIDEO):
             continue
-        if not artist_hit(r, wanted, loose):
+        # someone else's upload (fanmade, "letra" channels) never stands in: only the artist named in an
+        # official video's title counts on the loose pass
+        if not artist_hit(r, wanted, loose and r.get("videoType") != "MUSIC_VIDEO_TYPE_UGC"):
             continue
         d = r.get("duration_seconds") or 0
         extra = d - length_s if (length_s and d) else 0
         if length_s and (not d or extra < short or extra > long_):
             continue
         out.append((score(r, extra, own, wanted), extra, r))
+    if any(r.get("videoType") == OFFICIAL for _, _, r in out):
+        out = [c for c in out if c[2].get("videoType") == OFFICIAL]
     out.sort(key=lambda c: -c[0])
     return [(extra, r) for _, extra, r in out]
 
@@ -318,6 +329,36 @@ def selftest_pick():
     assert not candidates(odd, "peliculiando", ["Fuerza Regida"], 209) and candidates(odd, "peliculiando", ["Fuerza Regida"], 209, True)
     assert clean_query("Houdini (Official Video) - Remastered feat. Someone", ["Dua Lipa"]) == "Dua Lipa Houdini"
     assert views({"views": "1.2B"}) == 1_200_000_000 and views({}) == 0 and views({"views": "15K"}) == 15000
+    # an official video beats any upload; "Radio Edit" is the official one (ELOVRGA lost to a re-upload)
+    up = r("reupload", 195, "90M", "Grupo x Alex Favela - ELOVRGA", "LatinHype", "MUSIC_VIDEO_TYPE_UGC")
+    edit = r("oficial", 203, "2M", "ELOVRGA (Radio Edit)", "Alex Favela")
+    assert [x["videoId"] for _, x in candidates([up, edit], "ELOVRGA", ["Alex Favela"], 195, True)] == ["oficial"]
+    # an upload by someone else never stands in, even on the loose pass; the artist's own upload does
+    ajeno = r("ajeno", 111, "9M", "Crazy Point - 400K (Letra)", "Diverting", "MUSIC_VIDEO_TYPE_UGC")
+    propio = r("propio", 111, "1K", "400K", "Crazy Point", "MUSIC_VIDEO_TYPE_UGC")
+    assert not candidates([ajeno], "400K", ["Crazy Point"], 111, True)
+    assert [x["videoId"] for _, x in candidates([ajeno, propio], "400K", ["Crazy Point"], 111, True)] == ["propio"]
+    # the artist's upload loses to an official video, and the official one is looked for on both passes
+    class Fake(Resolver):
+        def __init__(self, results):
+            self.lock, self.cache, self.results = threading.Lock(), {"picks": {}, "urls": {}}, results
+        def search(self, query):
+            return self.results
+        def song_id(self, title, artists):
+            return "song", 100
+        def measure(self, song_id, longer):
+            return None
+    mine = r("mio", 100, "1M", "tema", "A", "MUSIC_VIDEO_TYPE_UGC")
+    assert Fake([mine, r("omv", 92, "1K", "tema", "A")]).pick("tema", ["A"], 100)[0]["id"] == "omv"
+    # an official video with a long intro that does not line up still shows (from its own start), as on the phone
+    got = Fake([r("larga", 160, "1M", "tema", "A")]).pick("tema", ["A"], 100)[0]
+    assert got == {"id": "larga", "offset": 0.0, "measured": True, "lyrics": False}, got
+    # YouTube Music does not always bring the official video: the phone's word order ("title artist") is tried too
+    class Flaky(Fake):
+        def search(self, query):
+            return self.results if query.startswith("tema") else [mine]
+    assert Flaky([r("omv", 100, "1K", "tema", "A")]).pick("tema", ["A"], 100)[0]["id"] == "omv"
+    assert Flaky([]).pick("tema", ["A"], 100)[0]["id"] == "mio"
     print("selftest: best official video first, lyric cuts last: ok")
 
 
@@ -422,13 +463,20 @@ class Resolver:
             if self.cache["picks"].get(key):
                 return self.cache["picks"][key], "ok"
         found, reason, cands = None, "sin_resultados", []
-        # the title as it is, then a clean query (no "(Official Video)" or other suffix) with a wider tolerance
-        for query, loose in ((" ".join([artists[0] if artists else "", title]), False), (clean_query(title, artists), True)):
+        # the title as it is, then a clean query (no "(Official Video)" or other suffix) with a wider tolerance, then
+        # the words the other way round: YouTube Music does not always bring the official video the first time
+        first = artists[0] if artists else ""
+        for query, loose in ((" ".join([first, title]), False), (clean_query(title, artists), True),
+                             (" ".join([title, first]), True)):
             results = self.search(query)
             if results:
                 reason = "sin_candidatos"
-            cands = candidates(results, title, artists, length, loose)
-            if cands:
+            got = candidates(results, title, artists, length, loose)
+            official = bool(got) and got[0][1].get("videoType") == OFFICIAL
+            # an upload found on the first pass is kept only if the second brings no official video
+            if got and (official or not cands):
+                cands = got
+            if official:
                 break
             print(json.dumps({"log": f"pick {title}: {len(results)} results, none fits ({'loose' if loose else 'strict'})"}),
                   file=sys.stderr, flush=True)
@@ -454,6 +502,9 @@ class Resolver:
                         raise
             if not found and same:
                 found = {"id": same[0]["videoId"], "offset": 0.0, "measured": False}
+            elif not found and cands[0][1].get("videoType") == OFFICIAL:
+                # the official video did not line up: shown from its own start rather than nothing
+                found = {"id": cands[0][1]["videoId"], "offset": 0.0, "measured": True}
         if not found:
             return None, "sin_candidatos"
         found["lyrics"] = lyric_of.get(found["id"], False)
