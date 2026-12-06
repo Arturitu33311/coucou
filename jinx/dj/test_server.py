@@ -124,6 +124,12 @@ class Ambiente(unittest.TestCase):
         self.assertEqual(r["playing"], "Algo Raro")
         self.assertNotIn("style", r)
 
+    def test_quien_no_manda_gustos_recibe_los_del_celular(self):
+        gustos = {"artists": ["X"], "liked": [{"title": "T", "artist": "A"}]}
+        self.pedido(taste=gustos)
+        self.assertEqual(self.pedido(taste={})["taste"], gustos)
+        self.assertEqual(self.pedido(taste={})["taste"], gustos, "an empty request does not wipe them")
+
     def test_de_noche_sin_juego_van_las_tristes(self):
         self.assertEqual(self.pedido(hour=23)["style"], s.NIGHT_STYLE)
         self.assertEqual(self.pedido(hour=3)["style"], s.NIGHT_STYLE)

@@ -262,8 +262,18 @@ class Dj:
         sky = self.weather.now()
         return {"date": "%d de %s" % (day.day, MONTHS[day.month - 1]), **({"weather": sky} if sky else {})}
 
+    def known_taste(self, req: dict) -> dict:
+        """A client that sends no taste (the PC player) gets the one the phone sent last."""
+        if req["taste"]["artists"] or req["taste"]["liked"]:
+            return req
+        try:
+            saved = json.loads((self.state / "taste.json").read_text())
+            return {**req, "taste": {"artists": saved["artists"], "liked": saved["liked"]}}
+        except (OSError, ValueError, KeyError, TypeError):
+            return req
+
     def block(self, body) -> dict:
-        req = {**self.in_context(clean_request(body)), **self.ambient()}
+        req = {**self.known_taste(self.in_context(clean_request(body))), **self.ambient()}
         intro, tracks = self.pick(req)
         digest = self.speak(intro)
         self._remember(req, tracks)
@@ -274,7 +284,8 @@ class Dj:
         """Last taste summary and what was played, skipped and asked, for the desktop later."""
         line = {"day": self.today(), "request": req["request"], "tracks": tracks, "skipped": req["skipped"][:10]}
         with self.lock:
-            (self.state / "taste.json").write_text(json.dumps(req["taste"], ensure_ascii=False))
+            if req["taste"]["artists"] or req["taste"]["liked"]:
+                (self.state / "taste.json").write_text(json.dumps(req["taste"], ensure_ascii=False))
             log = self.state / "history.jsonl"
             old = log.read_text().splitlines()[-499:] if log.exists() else []
             log.write_text("\n".join(old + [json.dumps(line, ensure_ascii=False)]) + "\n")
