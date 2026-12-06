@@ -18,8 +18,6 @@ const BOOT_POLL: Duration = Duration::from_millis(100);
 const BOOT_MAX: Duration = Duration::from_secs(3);
 /// After `loadfile`, how long to wait for the song to start (or fail) before calling it started.
 const SETTLE: Duration = Duration::from_secs(3);
-/// After starting the music mpv: time for its MPRIS plugin to hook in before the first song is loaded.
-const PLUGIN_READY: Duration = Duration::from_millis(700);
 
 pub fn socket_path() -> PathBuf {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
@@ -100,20 +98,28 @@ async fn play_at(
     video_id: &str,
     settle: Duration,
 ) -> Result<(), String> {
-    let (stream, launched) = connect_or_launch(sock, launcher).await?;
-    if launched {
-        // The socket answers before mpv's MPRIS plugin has hooked in: a song loaded now would play
-        // while MPRIS (so the island, the player and the notch) keeps saying "stopped".
-        tokio::time::sleep(PLUGIN_READY).await;
-    }
+    let stream = connect_or_launch(sock, launcher).await?;
     let url = format!("https://music.youtube.com/watch?v={video_id}");
-    send(stream, &["loadfile", &url, "replace"], Some(settle)).await
+    send(stream, &["loadfile", &url, "replace"], Some(settle)).await?;
+    refresh_mpris(sock).await;
+    Ok(())
+}
+
+/// mpv-mpris keeps saying "Stopped" (no position, so the island, the player and the notch show nothing) when a song
+/// starts from an idle mpv, until something changes `pause`. A pause and resume right after the start corrects it
+/// (checked 3 of 3 against 0 of 7 without; waiting longer before loading does not help).
+async fn refresh_mpris(sock: &Path) {
+    for value in ["yes", "no"] {
+        if let Ok(s) = UnixStream::connect(sock).await {
+            let _ = send(s, &["set_property", "pause", value], None).await;
+        }
+    }
 }
 
 /// A connection to the mpv on `sock`, starting it with `launcher` when none answers.
-async fn connect_or_launch(sock: &Path, launcher: impl Fn() -> io::Result<()>) -> Result<(UnixStream, bool), String> {
+async fn connect_or_launch(sock: &Path, launcher: impl Fn() -> io::Result<()>) -> Result<UnixStream, String> {
     Ok(match UnixStream::connect(sock).await {
-        Ok(s) => (s, false),
+        Ok(s) => s,
         Err(_) => {
             let _ = std::fs::remove_file(sock);
             launcher().map_err(|e| tf("Couldn't start mpv: {error}", &[("error", &e.to_string())]))?;
@@ -122,7 +128,7 @@ async fn connect_or_launch(sock: &Path, launcher: impl Fn() -> io::Result<()>) -
                 tokio::time::sleep(BOOT_POLL).await;
                 waited += BOOT_POLL;
                 if let Ok(s) = UnixStream::connect(sock).await {
-                    break (s, true);
+                    break s;
                 }
                 if waited >= BOOT_MAX {
                     return Err(t("mpv didn't start in time"));
@@ -151,7 +157,7 @@ pub async fn play_video(url: &str, wid: u64, start_s: f64) -> Result<(), String>
     let stream = {
         let _one = VIDEO_LAUNCH.lock().await;
         let s2 = sock.clone();
-        connect_or_launch(&sock, move || launch_video_mpv(&s2, wid)).await?.0
+        connect_or_launch(&sock, move || launch_video_mpv(&s2, wid)).await?
     };
     let opts = format!("start={:.2}", start_s.max(0.0));
     let shown = send(stream, &["loadfile", url, "replace", &opts], Some(VIDEO_SETTLE)).await;
@@ -516,9 +522,14 @@ mod tests {
         play_at(&sock, || panic!("must not launch: mpv is alive"), "abc123", SETTLE).await.unwrap();
         assert!(at.elapsed() < SETTLE, "playback-restart ends the wait");
         let got = lines.lock().unwrap().clone();
+        // The load, then a pause and a resume: mpv-mpris keeps saying "Stopped" until `pause` changes.
         assert_eq!(
             got,
-            vec!["{\"command\":[\"loadfile\",\"https://music.youtube.com/watch?v=abc123\",\"replace\"]}"]
+            vec![
+                "{\"command\":[\"loadfile\",\"https://music.youtube.com/watch?v=abc123\",\"replace\"]}",
+                "{\"command\":[\"set_property\",\"pause\",\"yes\"]}",
+                "{\"command\":[\"set_property\",\"pause\",\"no\"]}",
+            ]
         );
     }
 
@@ -597,6 +608,7 @@ mod tests {
         };
         play_at(&sock, launcher, "zzz", SETTLE).await.unwrap();
         let lines = srv.lock().unwrap().clone().unwrap();
-        assert_eq!(lines.lock().unwrap().len(), 1);
+        // the load, then the pause/resume that refreshes MPRIS
+        assert_eq!(lines.lock().unwrap().len(), 3);
     }
 }
