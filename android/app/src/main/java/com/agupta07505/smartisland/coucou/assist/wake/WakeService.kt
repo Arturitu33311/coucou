@@ -174,6 +174,7 @@ class WakeService : Service() {
                     record.stop(); record.release(); record = null; listening = false; ownSession = -1
                     engine.clear()
                     Log.d(TAG, "heard \"hey Jinx\"")
+                    WakeChime.play(this)
                     openJinx()
                 }
             }
