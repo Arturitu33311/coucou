@@ -343,6 +343,61 @@ fn forward(method: &'static str, offset_us: Option<i64>) {
     });
 }
 
+/// The phone's volume (0.0–1.0) as the KDE Connect mirror last said it. `coucou.phone` has to answer `Volume` without
+/// waiting on D-Bus (it is asked from inside the bus's own handler), so the answer is this value, refreshed behind it.
+static VOLUME: Mutex<f64> = Mutex::new(1.0);
+static VOLUME_ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The mirror a volume change or read is meant for: the same choice as play/next, so the slider moves the app that is
+/// sounding, not one that sits paused.
+fn volume_mirror(conn: &Connection) -> Option<Mirror> {
+    let mut found = mirrors(conn);
+    let shown = track().map(|n| n.title).unwrap_or_default();
+    pick_mirror(&found, &shown).map(|i| found.swap_remove(i))
+}
+
+/// Asks the phone's mirror for its volume and keeps the answer, at most twice a second.
+fn refresh_volume() {
+    {
+        let mut at = VOLUME_ASKED.lock().unwrap();
+        if at.is_some_and(|t| t.elapsed().as_millis() < 500) {
+            return;
+        }
+        *at = Some(Instant::now());
+    }
+    std::thread::spawn(|| {
+        let Ok(conn) = Connection::session() else { return };
+        let Some(m) = volume_mirror(&conn) else { return };
+        let name = m.name.clone();
+        let got = zbus::blocking::Proxy::new(&conn, name.as_str(), PATH, "org.mpris.MediaPlayer2.Player")
+            .ok()
+            .and_then(|p| p.get_property::<f64>("Volume").ok());
+        if let Some(v) = got {
+            *VOLUME.lock().unwrap() = clamp_volume(v);
+        }
+    });
+}
+
+fn clamp_volume(v: f64) -> f64 {
+    if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 }
+}
+
+/// Sets the phone's volume through its KDE Connect mirror, so the dock, the island and `playerctl volume` reach the
+/// phone when that is where the music is.
+fn set_phone_volume(v: f64) {
+    let v = clamp_volume(v);
+    *VOLUME.lock().unwrap() = v;
+    std::thread::spawn(move || {
+        let Ok(conn) = Connection::session() else { return };
+        let Some(m) = volume_mirror(&conn) else { return };
+        let name = m.name.clone();
+        let proxy = zbus::blocking::Proxy::new(&conn, name.as_str(), PATH, "org.mpris.MediaPlayer2.Player");
+        if let Ok(p) = proxy {
+            let _ = p.set_property("Volume", v);
+        }
+    });
+}
+
 /// This computer is about to play something that was picked here: the phone stops, so only one of them sounds.
 pub fn pause_phone() {
     forward("Pause", None);
@@ -419,7 +474,12 @@ impl Player {
     }
     #[zbus(property)]
     fn volume(&self) -> f64 {
-        1.0
+        refresh_volume();
+        *VOLUME.lock().unwrap()
+    }
+    #[zbus(property)]
+    fn set_volume(&self, v: f64) {
+        set_phone_volume(v);
     }
     #[zbus(property)]
     fn can_control(&self) -> bool {
@@ -481,6 +541,14 @@ fn metadata_of(n: &Now) -> HashMap<String, OwnedValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_volume_outside_the_range_is_pulled_in() {
+        assert_eq!(clamp_volume(1.7), 1.0);
+        assert_eq!(clamp_volume(-0.2), 0.0);
+        assert_eq!(clamp_volume(0.4), 0.4);
+        assert_eq!(clamp_volume(f64::NAN), 1.0);
+    }
 
     #[test]
     fn play_goes_to_one_app_on_the_phone_and_pause_to_all() {
