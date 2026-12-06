@@ -55,10 +55,10 @@ class LocalActionsTest {
 
     @Test
     fun musicGoesToTheDjButNotTheTvOrAnAlarm() {
-        for (said in listOf("pon algo triste", "Jinx, ponme música para estudiar", "modo DJ", "pon la de Tu Boda", "reproduce Julieta Venegas", "pon el dj")) {
+        for (said in listOf("pon algo triste", "Jinx, ponme música para estudiar", "modo DJ", "pon la de Tu Boda", "reproduce Julieta Venegas", "pon el dj", "pon snowman", "ponme Titi Me Preguntó")) {
             assertEquals(said, true, LocalActions.parse(said) is LocalAction.Music)
         }
-        for (said in listOf("pon la tele", "pon una alarma a las 7", "pon algo en la tele", "pon la luz", "abre spotify", "busca canciones tristes")) {
+        for (said in listOf("pon la tele", "pon una alarma a las 7", "pon algo en la tele", "pon la luz", "abre spotify", "busca canciones tristes", "pon un recordatorio mañana", "pon modo avión", "pon en mi lista leche", "pon el volumen al 50", "ponme una nota")) {
             assertEquals(said, false, LocalActions.parse(said) is LocalAction.Music)
         }
     }

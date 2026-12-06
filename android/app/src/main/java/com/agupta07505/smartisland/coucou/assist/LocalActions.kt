@@ -33,14 +33,17 @@ object LocalActions {
     private val NAV = Regex("^(llevame|navega|navegame|como llego|como llegar|ruta|rutas|navigate to|directions to|take me)\\s+(a |al |hacia |hasta |to )?(.+)$")
     private val DIAL = Regex("^(llama|llamar|marca|marcar|call|dial)\\s+(al |a |el |to )?(.+)$")
 
-    // music words are required ("pon la tele" and "pon una alarma" are not for the DJ)
+    // "pon <título>" is a song unless it names something else: the house, the phone, a note or a reminder
     private val MUSIC = Regex(
         "^(modo dj|dj)\\b.*|" +
-            "^(pon|ponme|poner|reproduce|reproducir|toca|tocame|quiero (oir|escuchar)|play)\\b.*\\b(musica|cancion|canciones|rolas?|rolitas?|dj|playlist|music|song)\\b.*|" +
-            "^(reproduce|reproducir|tocame|quiero escuchar)\\s+.+|" +
-            "^(pon|ponme)\\s+(algo\\s+(triste|alegre|tranquilo|movido|relajante|romantico|nuevo|parecido|de|para)\\b|la de\\s).*",
+            "^(pon|ponme|poner|reproduce|reproducir|tocame|play|quiero (oir|escuchar))\\s+.+|" +
+            "^toca\\s+(musica|algo|una?\\s|la de\\s).*",
     )
-    private val NOT_MUSIC = Regex("\\b(tele|television|tv|alarma|temporizador|timer|recordatorio|luz|luces)\\b")
+    private val NOT_MUSIC = Regex(
+        "\\b(tele|television|tv|alarma|temporizador|timer|cronometro|recordatorio|nota|pendiente|tarea|evento|cita|calendario|agenda|" +
+            "luz|luces|foco|aire|ventilador|clima|volumen|brillo|wifi|wi-fi|bluetooth|linterna|silencio|vibrar|vibracion|datos|gps|ubicacion|" +
+            "avion|molestar|pantalla|fondo|wallpaper|netflix|compu|computadora|laptop|pc)\\b|\\bmodo\\b(?! dj)|^(pon|ponme)\\s+(en|que|a)\\s",
+    )
 
     private val SETTINGS_WORDS = listOf(
         SettingsPage.Wifi to listOf("wifi", "wi-fi", "wi fi", "internet inalambrico"),
