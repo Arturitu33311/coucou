@@ -1504,6 +1504,7 @@ pub fn run() {
             player::player_play,
             player::player_recents,
             player::player_dj,
+            player::player_jinx_dj,
             player::player_spotify_login,
             player::player_spotify_connected,
             log_line,

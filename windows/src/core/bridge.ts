@@ -347,6 +347,8 @@ export const Bridge = {
   playerAlbum: (source: PlayerSource, id: string) => playerCall<PlayerItem[]>("player_album", { source, id }),
   /** Plays a song, an album or a list where the user listens (the other source is paused first). */
   playerPlay: (item: PlayerItem) => playerCall<PlayResult>("player_play", { item }),
+  /** Jinx as DJ: she picks and talks; `request` is a mood or style, "" for her choice. */
+  playerJinxDj: (request: string) => playerCall<null>("player_jinx_dj", { request }),
   /** What was played lately, newest first. */
   playerRecents: () => call<PlayerItem[]>("player_recents"),
   /** Starts Spotify's DJ. */

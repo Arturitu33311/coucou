@@ -51,10 +51,33 @@ export function planLetters(word: WordPlan): { text: string; startMs: number; du
   }));
 }
 
+/** The same wave over a line whose words are timed: delays count from `posMs`, where the song is now (negative
+ * for what was already sung). Syllables are joined into words. */
+export function planTimed(words: { t: number; d: number; text: string }[], posMs: number): { startMs: number; text: string; durMs: number }[][] {
+  const out: { startMs: number; text: string; durMs: number }[][] = [];
+  let open = false;
+  for (const s of words) {
+    const text = s.text.trim();
+    if (text) {
+      const letters = planLetters({ text, enterMs: 0, litMs: s.t - posMs, durMs: s.d });
+      if (open) out[out.length - 1].push(...letters);
+      else out.push(letters);
+    }
+    open = !!text && !/\s$/.test(s.text);
+  }
+  return out;
+}
+
+/** What `show` needs to follow real word times. */
+export interface Timed {
+  words: { t: number; d: number; text: string }[];
+  posMs: number;
+}
+
 export interface KineticView {
   root: HTMLElement;
   /** The line being sung now, the next one ("" for none) and how long until it (ms). */
-  show(line: string, next: string, lineMs: number): void;
+  show(line: string, next: string, lineMs: number, timed?: Timed, at?: number): void;
   setPlaying(playing: boolean): void;
   setOn(on: boolean): void;
 }
@@ -76,12 +99,16 @@ export function buildKinetic(): KineticView {
   root.append(prevEl, stage, nextEl);
   let current: HTMLElement | null = null;
   let shown = "";
+  let shownKey = "";
 
-  function show(line: string, next: string, lineMs: number) {
-    if (line === shown) {
+  function show(line: string, next: string, lineMs: number, timed?: Timed, at = 0) {
+    // the same words sung again further on are a new line
+    const key = line ? `${at}:${line}` : "";
+    if (key === shownKey) {
       if (nextEl.textContent !== next) nextEl.textContent = next;
       return;
     }
+    shownKey = key;
     prevEl.textContent = shown;
     shown = line;
     // the old line leaves first; the new one's words start once it is gone (no overlap)
@@ -96,14 +123,18 @@ export function buildKinetic(): KineticView {
       const el = document.createElement("div");
       el.className = "k-line";
       el.style.setProperty("--wait", `${wait}ms`);
-      for (const w of planWords(line, lineMs - wait)) {
+      // real times count from now; guessed ones from when the line shows
+      const words = timed?.words.length
+        ? planTimed(timed.words, timed.posMs)
+        : planWords(line, lineMs - wait).map((w) => planLetters({ ...w, litMs: wait + w.litMs }));
+      for (const letters of words) {
         const span = document.createElement("span");
         span.className = "k-word";
-        for (const l of planLetters(w)) {
+        for (const l of letters) {
           const letter = document.createElement("span");
           letter.className = "k-letter";
           letter.textContent = l.text;
-          letter.style.setProperty("--at", `${wait + l.startMs}ms`);
+          letter.style.setProperty("--at", `${l.startMs}ms`);
           letter.style.setProperty("--dur", `${l.durMs}ms`);
           span.append(letter);
         }

@@ -32,7 +32,7 @@ import { lyricOverWallpaper, lyricPlace, lyricShown, lyricsPosOf, playedMatch, p
 import type { PlayerItem } from "../core/player";
 import { has3d } from "./tilt";
 import { buildImmersive, type ImmersiveView } from "./immersive";
-import { buildKinetic } from "./kinetic";
+import { buildKinetic, type Timed } from "./kinetic";
 import { initMotion } from "./motion";
 
 /** The mockup's stage; everything is laid out on it and it is scaled to the screen. */
@@ -558,10 +558,15 @@ function paintLyric() {
   let text = "";
   let nextText = "";
   let lineMs = 4000;
+  let timed: Timed | undefined;
+  let at = 0;
   if (t && lines) {
     const pos = musicPosition(t as MusicInfo);
     const idx = lyricIndex(lines, pos);
     text = idx >= 0 ? lines[idx].text.trim() : "";
+    const words = idx >= 0 ? lines[idx].words : undefined;
+    if (words?.length) timed = { words, posMs: pos };
+    at = idx >= 0 ? lines[idx].t : 0;
     const next = lines[idx + 1];
     nextText = next ? next.text.trim() : "";
     if (next) lineMs = next.t - Math.max(pos, idx >= 0 ? lines[idx].t : 0);
@@ -581,7 +586,7 @@ function paintLyric() {
     lyricShown(text, lyricsOn, videoHasLyrics, full, lyricsPos) && !lyricOverWallpaper(hasWallpaper, t?.status);
   root.dataset.lyr = lyricPlace(lyricsPos, full, videoHasLyrics);
   lyric.classList.toggle("on", lyricsShown);
-  kinetic.show(text, nextText, lineMs);
+  kinetic.show(text, nextText, lineMs, timed, at);
   kinetic.setOn(lyricsShown);
   kinetic.setPlaying(t?.status === "Playing" && !document.hidden);
 }

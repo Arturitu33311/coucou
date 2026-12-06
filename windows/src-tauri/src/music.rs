@@ -97,6 +97,17 @@ pub struct Line {
     /// When the line starts, in ms from the start of the track.
     pub t: i64,
     pub text: String,
+    /// When each word (or syllable) is sung, when the source times them; else empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Word>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Word {
+    pub t: i64,
+    pub d: i64,
+    /// Ends in a space when the word ends here; without one the next syllable belongs to it.
+    pub text: String,
 }
 
 // ── Pure helpers (no D-Bus, no network: these are the tested part) ────────────
@@ -122,7 +133,7 @@ pub fn parse_lrc(text: &str) -> Vec<Line> {
             continue;
         }
         for t in stamps {
-            lines.push(Line { t, text: words.to_string() });
+            lines.push(Line { t, text: words.to_string(), words: Vec::new() });
         }
     }
     lines.sort_by_key(|l| l.t);
@@ -452,6 +463,59 @@ async fn fetch_capped_with(client: reqwest::Client, url: &str) -> Result<Vec<u8>
     Ok(bytes.to_vec())
 }
 
+// ── Word-timed lyrics (LyricsPlus, what Mochy on the phone uses) ──────────────
+
+const WORDS_URL: &str = "https://lyricsplus.binimum.org/v2/lyrics/get";
+
+/// Lowercase letters and digits of a title without what is in brackets or after " - ".
+fn bare_title(title: &str) -> String {
+    let title = title.split(['(', '[']).next().unwrap_or("");
+    let title = title.split(" - ").next().unwrap_or("");
+    title.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// The word-timed lines of an answer, if it is for this song: same title and nothing sung past its end.
+pub fn parse_words(answer: &serde_json::Value, title: &str, duration_ms: i64) -> Option<Vec<Line>> {
+    let (ours, theirs) = (bare_title(title), bare_title(answer["metadata"]["title"].as_str()?));
+    if ours.is_empty() || ours != theirs {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for item in answer["lyrics"].as_array()? {
+        let words: Vec<Word> = item["syllabus"]
+            .as_array()
+            .map(|syllables| {
+                syllables
+                    .iter()
+                    .filter_map(|s| Some(Word { t: s["time"].as_i64()?, d: s["duration"].as_i64()?.max(0), text: s["text"].as_str()?.to_string() }))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (Some(t), Some(text)) = (item["time"].as_i64(), item["text"].as_str()) else { continue };
+        if !text.trim().is_empty() {
+            lines.push(Line { t, text: text.trim().to_string(), words });
+        }
+    }
+    lines.sort_by_key(|l| l.t);
+    let timed = lines.iter().any(|l| !l.words.is_empty());
+    let fits = lines.last().is_some_and(|l| l.t <= duration_ms + 3_000);
+    (timed && fits).then_some(lines)
+}
+
+async fn word_lyrics(client: &reqwest::Client, title: &str, artist: &str, duration_ms: i64) -> Option<Vec<Line>> {
+    // the first artist: that is how the source files them
+    let first = artist.split([',', ';']).next().unwrap_or("").trim();
+    if first.is_empty() {
+        return None;
+    }
+    let duration = (duration_ms / 1000).to_string();
+    let r = client.get(WORDS_URL).query(&[("title", title), ("artist", first), ("duration", &duration)]).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    parse_words(&r.json().await.ok()?, title, duration_ms)
+}
+
 // ── Lyrics (lrclib.net) ───────────────────────────────────────────────────────
 
 static LYRICS_CACHE: Mutex<Option<HashMap<String, Option<Vec<Line>>>>> = Mutex::new(None);
@@ -481,6 +545,10 @@ pub async fn music_lyrics(
 
     let duration_s = duration_ms as f64 / 1000.0;
     let client = http()?;
+    if let Some(lines) = word_lyrics(&client, &title, &artist, duration_ms).await {
+        remember_lyrics(key, Some(lines.clone()));
+        return Ok(Some(lines));
+    }
     let exact: Option<LrcItem> = match client
         .get("https://lrclib.net/api/get")
         .query(&[
@@ -510,13 +578,17 @@ pub async fn music_lyrics(
         .map(|s| parse_lrc(&s))
         .filter(|l| !l.is_empty());
 
+    remember_lyrics(key, lines.clone());
+    Ok(lines)
+}
+
+fn remember_lyrics(key: String, lines: Option<Vec<Line>>) {
     let mut cache = LYRICS_CACHE.lock().unwrap();
     let map = cache.get_or_insert_with(HashMap::new);
     if map.len() >= MAX_LYRICS_CACHE {
         map.clear();
     }
-    map.insert(key, lines.clone());
-    Ok(lines)
+    map.insert(key, lines);
 }
 
 // ── State shared with the commands ────────────────────────────────────────────
@@ -1010,9 +1082,9 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                Line { t: 1_050, text: "first".into() },
-                Line { t: 10_500, text: "second".into() },
-                Line { t: 62_003, text: "third".into() },
+                Line { t: 1_050, text: "first".into(), words: vec![] },
+                Line { t: 10_500, text: "second".into(), words: vec![] },
+                Line { t: 62_003, text: "third".into(), words: vec![] },
             ]
         );
     }
@@ -1024,8 +1096,8 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                Line { t: 5_000, text: "chorus".into() },
-                Line { t: 15_000, text: "chorus".into() },
+                Line { t: 5_000, text: "chorus".into(), words: vec![] },
+                Line { t: 15_000, text: "chorus".into(), words: vec![] },
             ]
         );
     }
@@ -1157,5 +1229,21 @@ mod tests {
         other.title = "Another".into();
         assert!(!before.same_as(&other, 1_005_000));
         assert!(!before.same_as(&track("Paused", 15_000, 1_005_000), 1_005_000));
+    }
+}
+
+#[cfg(test)]
+mod word_tests {
+    use super::*;
+
+    #[test]
+    fn word_timed_lines_only_for_the_same_song() {
+        let a = serde_json::json!({ "metadata": { "title": "LA 701" }, "lyrics": [
+            { "time": 17696, "duration": 900, "text": "Y aunque ", "syllabus": [
+                { "time": 17696, "duration": 100, "text": "Y " }, { "time": 17796, "duration": 300, "text": "aunque " } ] } ] });
+        let lines = parse_words(&a, "La 701 (Video Oficial)", 165_000).unwrap();
+        assert_eq!((lines[0].t, lines[0].text.as_str(), lines[0].words.len(), lines[0].words[1].d), (17696, "Y aunque", 2, 300));
+        assert!(parse_words(&a, "Otra", 165_000).is_none(), "another song");
+        assert!(parse_words(&a, "LA 701", 10_000).is_none(), "a longer version of it");
     }
 }

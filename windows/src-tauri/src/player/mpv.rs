@@ -306,6 +306,13 @@ fn launch_video_mpv(sock: &Path, wid: u64) -> io::Result<()> {
     Ok(())
 }
 
+/// The music's volume (percent): lowered while the DJ talks.
+pub async fn set_volume(percent: u8) {
+    if let Ok(s) = UnixStream::connect(socket_path()).await {
+        let _ = send(s, &["set_property", "volume", &percent.to_string()], None).await;
+    }
+}
+
 async fn pause_at(sock: &Path) -> Result<(), String> {
     match UnixStream::connect(sock).await {
         Ok(s) => send(s, &["set_property", "pause", "yes"], None).await,

@@ -119,3 +119,6 @@ html.has-video #dp .dp-cover, html.has-wallpaper #dp .dp-cover { opacity: 0; }
 /* full screen: the cover goes up and the lyrics under it */
 #dp.immersive .dp-cover { top: 90px; }
 html:not(.has-video):not(.has-wallpaper) #dp.immersive.has-art .dp-kinetic { justify-content: flex-end; padding-bottom: 40px; }
+
+.dp-btn-dj { font: 700 14px/1 sans-serif; letter-spacing: 0.12em; }
+.dp-btn-dj:disabled { opacity: 0.5; }

@@ -83,6 +83,7 @@ export function buildPlayerBar(container: HTMLElement, onLyrics: () => void): Pl
       <span class="dp-bar-sub">Coucou</span>
     </div>
     <div class="dp-bar-actions">
+      <button type="button" class="dp-bar-btn dp-btn-dj" aria-label="DJ Jinx" title="DJ Jinx">DJ</button>
       <button type="button" class="dp-bar-btn dp-btn-wallpaper">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="4" width="18" height="14" rx="2"></rect>
@@ -97,6 +98,18 @@ export function buildPlayerBar(container: HTMLElement, onLyrics: () => void): Pl
     </div>
   `;
 
+  // Jinx picks and talks; what is typed in the search box is what is asked of her
+  const djBtn = container.querySelector<HTMLButtonElement>(".dp-btn-dj")!;
+  djBtn.addEventListener("click", async () => {
+    if (djBtn.disabled) return;
+    djBtn.disabled = true;
+    djBtn.textContent = "…";
+    const asked = document.querySelector<HTMLInputElement>("#dp-search-input")?.value.trim() ?? "";
+    const done = await Bridge.playerJinxDj(asked);
+    djBtn.disabled = false;
+    djBtn.textContent = done.ok ? "DJ" : "DJ !";
+    djBtn.title = done.ok ? "DJ Jinx" : `DJ Jinx: ${done.error.message}`;
+  });
   const prevBtn = container.querySelector<HTMLButtonElement>(".dp-btn-prev")!;
   const playBtn = container.querySelector<HTMLButtonElement>(".dp-bar-play-btn")!;
   const nextBtn = container.querySelector<HTMLButtonElement>(".dp-btn-next")!;

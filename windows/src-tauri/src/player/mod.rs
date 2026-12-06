@@ -17,6 +17,8 @@ pub mod spotify_device;
 #[cfg(target_os = "linux")]
 pub mod videod;
 mod awake;
+#[cfg(target_os = "linux")]
+mod jinx_dj;
 pub mod ytmusic;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -450,6 +452,39 @@ async fn play_item(item: Item) -> Result<PlayResult, PlayerError> {
     };
     remember(item);
     Ok(PlayResult { fallback_used })
+}
+
+/// Plays these YouTube Music songs one after another; returns the play's number, for `still`.
+#[cfg(target_os = "linux")]
+async fn play_list(items: Vec<Item>) -> Result<u64, String> {
+    let _guard = PLAY_LOCK.lock().await;
+    let mut items = items.into_iter();
+    let first = items.next().ok_or_else(|| crate::i18n::t("Couldn't play this"))?;
+    crate::phonenow::pause_phone();
+    let seq = PLAY_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    pause_spotify().await;
+    yt_play(&first.id).await?;
+    queue_after(seq, first.id.clone(), Some(items.collect()));
+    remember(first);
+    Ok(seq)
+}
+
+/// Whether nothing else has been played since play number `seq`.
+#[cfg(target_os = "linux")]
+fn still(seq: u64) -> bool {
+    PLAY_SEQ.load(Ordering::SeqCst) == seq
+}
+
+/// Jinx as DJ (jinx_dj.rs): she picks, plays and talks; `request` is what was asked for ("" = her choice).
+#[tauri::command]
+pub async fn player_jinx_dj(request: String) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    return jinx_dj::start(request.chars().take(200).collect()).await;
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = request;
+        Err(linux_only())
+    }
 }
 
 /// Local history plus Spotify's recently played (only with a session: never asks to sign in for this).

@@ -7,7 +7,7 @@ import { installFakeDom } from "./fakedom.mjs";
 installFakeDom();
 
 const { Immersive, IDLE_MS } = await import("../src/desktop-player/immersive.ts");
-const { planWords, planLetters } = await import("../src/desktop-player/kinetic.ts");
+const { planWords, planLetters, planTimed } = await import("../src/desktop-player/kinetic.ts");
 
 function setup() {
   let now = 1_000;
@@ -86,4 +86,11 @@ test("no lyric left over a wallpaper once nothing plays", async () => {
     [lyricOverWallpaper(true, "Paused"), lyricOverWallpaper(true, undefined), lyricOverWallpaper(true, "Playing"), lyricOverWallpaper(false, "Paused")],
     [true, true, false, false],
   );
+});
+
+test("timed words: syllables join into words and the wave counts from where the song is", () => {
+  const p = planTimed([{ t: 1000, d: 200, text: "a" }, { t: 1200, d: 200, text: "yer " }, { t: 2000, d: 400, text: "si" }], 1500);
+  assert.deepEqual(p.map((w) => w.map((l) => l.text).join("")), ["ayer", "si"]);
+  assert.ok(p[0][0].startMs < -500, "already sung");
+  assert.equal(p[1][0].startMs, 2000 - 1500 - 3 * 200);
 });

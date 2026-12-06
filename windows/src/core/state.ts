@@ -170,6 +170,8 @@ export interface MusicTrack {
 export interface LyricLine {
   t: number;
   text: string;
+  /** Per word or syllable, when the source times them; a trailing space ends the word. */
+  words?: { t: number; d: number; text: string }[];
 }
 
 /** The track on screen plus everything the island derived from it. */
