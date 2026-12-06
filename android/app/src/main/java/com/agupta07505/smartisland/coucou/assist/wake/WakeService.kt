@@ -119,6 +119,8 @@ class WakeService : Service() {
         }
         val chunk = ShortArray(WakeEngine.SAMPLE_RATE / 10)
         var record: AudioRecord? = null
+        var peak = 0
+        var chunks = 0
         try {
             while (!stopRequested) {
                 val should = WakeGate.shouldListen(state()) &&
@@ -140,6 +142,9 @@ class WakeService : Service() {
                 }
                 val n = record.read(chunk, 0, chunk.size)
                 if (n <= 0) { Thread.sleep(50); continue }
+                // one line every 3 s with the loudest sample heard: tells "the phone hears me" from "it hears nothing"
+                for (i in 0 until n) peak = maxOf(peak, kotlin.math.abs(chunk[i].toInt()))
+                if (++chunks % 30 == 0) { Log.d(TAG, "listening, peak=$peak/32767"); peak = 0 }
                 if (engine.feed(chunk, n) && System.currentTimeMillis() - lastHit > DEBOUNCE_MS) {
                     lastHit = System.currentTimeMillis()
                     // The recognizer that follows needs the microphone: let go of it first.

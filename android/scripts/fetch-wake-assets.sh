@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../app"
 JAR=libs/sherpa-onnx.jar
 SO=src/main/jniLibs/arm64-v8a
 ASSETS=src/main/assets/wake
-if [ -f "$JAR" ] && [ -f "$SO/libsherpa-onnx-jni.so" ] && [ -f "$SO/libonnxruntime.so" ] && [ -f "$ASSETS/joiner.onnx" ] && [ -f "$ASSETS/keywords.txt" ]; then exit 0; fi
+if [ -f "$JAR" ] && [ -f "$SO/libsherpa-onnx-jni.so" ] && [ -f "$SO/libonnxruntime.so" ] && [ -f "$ASSETS/joiner.onnx" ] && [ -f "$ASSETS/keywords.txt" ] && grep -q "#0.1" "$ASSETS/keywords.txt"; then exit 0; fi
 
 AAR_URL=https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar
 AAR_SHA=4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50
@@ -30,5 +30,11 @@ cp "$tmp/model/decoder-epoch-12-avg-2-$m.onnx" "$ASSETS/decoder.onnx"
 cp "$tmp/model/joiner-epoch-12-avg-2-$m.onnx" "$ASSETS/joiner.onnx"
 cp "$tmp/model/tokens.txt" "$ASSETS/tokens.txt"
 # the phrase in the model's own word pieces (sherpa-onnx-cli text2token), with its boost and threshold
-printf '▁HE Y ▁ J IN X :3.0 #0.2 @hey_jinx\n▁HE Y ▁ J IN K S :3.0 #0.2 @hey_jinx\n' > "$ASSETS/keywords.txt"
+cat > "$ASSETS/keywords.txt" <<'KW'
+▁HE Y ▁ J IN X :3.5 #0.1 @hey_jinx
+▁HE Y ▁ J IN K S :3.5 #0.1 @hey_jinx
+▁HE Y ▁G IN X :3.5 #0.1 @hey_jinx
+▁HE Y ▁ Y IN X :3.5 #0.1 @hey_jinx
+▁HI ▁ J IN X :3.5 #0.1 @hey_jinx
+KW
 echo "fetch-wake-assets: ready"

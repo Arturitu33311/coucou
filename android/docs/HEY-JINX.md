@@ -21,7 +21,7 @@ los contratos de presencia no cambian.
 `app/libs/sherpa-onnx.jar`, `jniLibs/arm64-v8a/` y `assets/wake/` (todo ignorado por git). Solo arm64.
 
 ## Afinación
-Probado con voces sintéticas (Piper, 3 voces inglesas): refuerzo 3.0 y umbral 0.2 detectan 11 de 12 frases y no se activan con
+Probado con voces sintéticas (Piper, 3 voces inglesas): refuerzo 3.5, umbral 0.1 y cinco pronunciaciones (hey/hi jinx, jinks, ginx, yinx) detectan 11 de 12 frases y no se activan con
 41 frases distintas (« Hey Ginger », « He thinks it works », « Hey Siri »…). Falta medirlo con la voz real y con música sonando.
 Si se activa de más, subir el umbral (0.25); si no te oye, bajarlo (0.15) o subir el refuerzo.
 
