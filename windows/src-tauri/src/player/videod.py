@@ -415,9 +415,31 @@ def selftest_pick():
     print("selftest: best official video first, lyric cuts last: ok")
 
 
+def selftest_cache():
+    """A stand-in chosen because a download failed is shown, but not remembered."""
+    v = lambda vid, d, n, kind=OFFICIAL: {"videoId": vid, "title": "x", "duration_seconds": d, "views": n,
+                                          "videoType": kind, "artists": [{"name": "a"}]}
+    r = Resolver.__new__(Resolver)
+    r.lock, r.cache = threading.Lock(), {"picks": {}}
+    # the most watched official video is longer than the song (it must be lined up by its audio); a less
+    # watched official one has the song's own length and stands in when the download fails
+    r.ytm = type("Y", (), {"search": lambda self, *a, **k: [v("long", 260, "900M"), v("same", 200, "1K")]})()
+    r.song_id = lambda title, artists: ("song", None)
+
+    def fails(sid, longer):
+        raise RuntimeError("403")
+
+    r.measure = fails
+    assert r.pick("x", ["a"], 200)[0]["id"] == "same" and not r.cache["picks"]
+    r.measure = lambda sid, longer: {"id": "long", "offset": 22.6, "measured": True}
+    assert r.pick("x", ["a"], 200)[0]["id"] == "long" and len(r.cache["picks"]) == 1
+    print("selftest: a stand-in after a failed download is not remembered: ok")
+
+
 def selftest():
     selftest_pick()
     selftest_ahead()
+    selftest_cache()
     """No network: a smooth random feature set, and the same shifted by N frames with noise."""
     import random
 
@@ -636,6 +658,7 @@ class Resolver:
                   file=sys.stderr, flush=True)
         if not cands:
             return None, reason
+        remember = True  # a stand-in after a failed download is not remembered (below)
         # The best scored one is the music video. About as long as the song, it shows at once from the song's
         # own time (`refine` measures the few seconds it may still be off while it plays); longer, it is lined
         # up by its audio first, and if it does not line up the best same-length one stands in.
@@ -654,6 +677,7 @@ class Resolver:
                     print(json.dumps({"log": f"align {title}: {e}"}), file=sys.stderr, flush=True)
                     if not same:
                         raise
+                    remember = False  # the stand-in plays now; the next time tries the better one again
             if not found and same:
                 found = {"id": same[0]["videoId"], "offset": 0.0, "measured": False}
             elif not found and cands[0][1].get("videoType") == OFFICIAL:
@@ -662,8 +686,9 @@ class Resolver:
         if not found:
             return None, "sin_candidatos"
         found["lyrics"] = lyric_of.get(found["id"], False)
-        with self.lock:
-            self.cache["picks"][key] = found
+        if remember:
+            with self.lock:
+                self.cache["picks"][key] = found
         return found, "ok"
 
     def audio_features(self, video_id, seconds):
