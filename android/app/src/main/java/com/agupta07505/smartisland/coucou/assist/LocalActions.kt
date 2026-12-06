@@ -17,7 +17,7 @@ sealed interface LocalAction {
     data class Navigate(val place: String) : LocalAction
     data class Dial(val number: String) : LocalAction
     /** Music asked of Jinx: Mochy's DJ plays it. [request] is what was said. */
-    data class Music(val request: String) : LocalAction
+    data class Music(val request: String, val tripMinutes: Int = 0) : LocalAction
 }
 
 enum class SettingsPage { General, Wifi, Bluetooth, Display, Battery, Notifications, Accessibility, Sound, Location, Apps, Data, DoNotDisturb, Storage }
@@ -30,6 +30,11 @@ object LocalActions {
     private val OPEN = Regex("^(abre|abrir|abreme|lanza|inicia|ejecuta|open|launch|start)\\s+(.+)$")
     private val ARTICLES = Regex("^(la aplicacion de |la app de |la aplicacion |la app |app |aplicacion |el |la |los |las |mi |the )")
     private val SEARCH = Regex("^(busca|buscar|buscame|googlea|investiga|search for|search|google)\\s+(en internet |en google |en la web |online )?(.+)$")
+    // "voy a casa", "camino a casa", "de regreso a casa (son 40 minutos)": a drive home, ~30 min unless he says so
+    private val TRIP = Regex("^(ya )?(me )?(voy|vamos|regreso|regresando|vuelvo|volviendo|rumbo|camino|de regreso|de vuelta)\\b.*\\b(casa|mi casa|el trabajo|la escuela|la uni)\\b.*")
+    private val TRIP_MINUTES = Regex("\\b(\\d{1,3})\\s*(min|minutos)\\b")
+    private const val DEFAULT_TRIP_MINUTES = 30
+
     private val NAV = Regex("^(llevame|navega|navegame|como llego|como llegar|ruta|rutas|navigate to|directions to|take me)\\s+(a |al |hacia |hasta |to )?(.+)$")
     private val DIAL = Regex("^(llama|llamar|marca|marcar|call|dial)\\s+(al |a |el |to )?(.+)$")
 
@@ -66,6 +71,10 @@ object LocalActions {
         if (t.isEmpty() || t.length > 120) return null
         repeat(3) { t = FILLER.replace(t, "").trim() }
 
+        if (TRIP.matches(t)) {
+            val said = TRIP_MINUTES.find(t)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 5..180 }
+            return LocalAction.Music("para el camino", said ?: DEFAULT_TRIP_MINUTES)
+        }
         if (MUSIC.matches(t) && !NOT_MUSIC.containsMatchIn(t)) return LocalAction.Music(raw.trim())
         SEARCH.matchEntire(t)?.let { return LocalAction.WebSearch(it.groupValues[3].trim()).takeIf { a -> a.query.isNotEmpty() } }
         NAV.matchEntire(t)?.let { return LocalAction.Navigate(it.groupValues[3].trim()).takeIf { a -> a.place.isNotEmpty() } }

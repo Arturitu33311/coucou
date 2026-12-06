@@ -62,4 +62,13 @@ class LocalActionsTest {
             assertEquals(said, false, LocalActions.parse(said) is LocalAction.Music)
         }
     }
+
+    @Test
+    fun goingHomeIsATripOfThirtyMinutesUnlessSaidOtherwise() {
+        assertEquals(LocalAction.Music("para el camino", 30), LocalActions.parse("voy a casa"))
+        assertEquals(LocalAction.Music("para el camino", 30), LocalActions.parse("Ya me voy a casa"))
+        assertEquals(LocalAction.Music("para el camino", 45), LocalActions.parse("camino a casa son 45 minutos"))
+        assertEquals(LocalAction.Music("para el camino", 30), LocalActions.parse("voy a casa son 2 minutos"))
+        assertEquals(null, LocalActions.parse("voy a comprar pan"))
+    }
 }

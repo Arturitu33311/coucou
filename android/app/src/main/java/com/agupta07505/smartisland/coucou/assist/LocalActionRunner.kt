@@ -28,8 +28,9 @@ class LocalActionRunner(private val context: Context) {
             is LocalAction.Music -> start(
                 Intent("com.mochyy.mochymusic.action.DJ")
                     .setClassName("com.mochyy.mochymusic.fast", "com.mochyy.mochymusic.MainActivity")
-                    .putExtra("request", action.request.take(200)),
-                "Va, te lo armo en Mochy.",
+                    .putExtra("request", action.request.take(200))
+                    .putExtra("trip_minutes", action.tripMinutes),
+                if (action.tripMinutes > 0) "Va, te armo ${action.tripMinutes} minutos de camino." else "Va, te lo armo en Mochy.",
             )
         }
     } catch (_: ActivityNotFoundException) {
