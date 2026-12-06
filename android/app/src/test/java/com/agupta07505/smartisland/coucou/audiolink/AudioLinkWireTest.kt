@@ -22,7 +22,7 @@ class AudioLinkWireTest {
             val name = c.getString("name")
             val got = AudioLinkWire.decode(unhex(c.getString("hex")))
             when (c.getString("result")) {
-                "audio", "heartbeat", "hello", "pause_phone", "swap_prompt", "pc_now", "pc_art" -> {
+                "audio", "heartbeat", "hello", "pause_phone", "swap_prompt", "pc_now", "pc_art", "app_volume" -> {
                     assertTrue("$name: $got", got is Decoded.Got)
                     got as Decoded.Got
                     val kind = when (got.frame.kind) {
@@ -33,6 +33,7 @@ class AudioLinkWireTest {
                         FrameKind.SwapPrompt -> "swap_prompt"
                         FrameKind.PcNow -> "pc_now"
                         FrameKind.PcArt -> "pc_art"
+                        FrameKind.AppVolume -> "app_volume"
                     }
                     assertEquals(name, c.getString("result"), kind)
                     assertEquals(name, c.getInt("consumed"), got.consumed)
@@ -53,6 +54,10 @@ class AudioLinkWireTest {
             when (c.getString("result")) {
                 "caps" -> {
                     assertEquals(c.getString("line"), AudioLinkWire.capsLine())
+                    checked++
+                }
+                "caps_appvol" -> {
+                    assertEquals(c.getString("line"), AudioLinkWire.capsAppVolLine())
                     checked++
                 }
                 "heartbeat" -> {

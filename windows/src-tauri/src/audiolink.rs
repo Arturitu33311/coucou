@@ -35,6 +35,8 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "linux")]
 static CHECKED: AtomicBool = AtomicBool::new(false);
+/// The connected phone says it reads `AppVolume` frames (`"appvol":1` in its `caps`); never sent otherwise.
+static APPVOL_OK: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "linux")]
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 #[cfg(target_os = "linux")]
@@ -167,6 +169,64 @@ pub fn send_control(bytes: Vec<u8>) -> bool {
     }
 }
 
+/// Sets one phone app's volume (0..=100). False when the package name is not a plain one, the connected phone does not
+/// read `AppVolume` frames, or nobody is connected.
+#[cfg(target_os = "linux")]
+pub fn send_app_volume(pkg: &str, vol: u8) -> bool {
+    let plain = !pkg.is_empty() && pkg.len() <= 100 && pkg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_');
+    if !plain || vol > 100 || !APPVOL_OK.load(Ordering::SeqCst) {
+        return false;
+    }
+    let json = serde_json::json!({ "pkg": pkg, "vol": vol }).to_string();
+    send_control(crate::audiolink_wire::encode(crate::audiolink_wire::FrameKind::AppVolume, json.as_bytes()))
+}
+
+/// The deck's socket: `appvol <package> <0..100>\n` in, `ok\n` or `no\n` out. Only this user may talk to it.
+#[cfg(target_os = "linux")]
+async fn serve_ctl() {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixListener;
+
+    use crate::log;
+
+    let Some(path) = socket_path().map(|p| p.with_file_name("coucou-audio-ctl.sock")) else { return };
+    if path.exists() {
+        if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+            return;
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+    let Ok(listener) = UnixListener::bind(&path) else {
+        log::line("audiolink: cannot open the deck socket");
+        return;
+    };
+    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    let uid = unsafe { libc::getuid() };
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            continue;
+        };
+        if !matches!(stream.peer_cred(), Ok(c) if c.uid() == uid) {
+            continue;
+        }
+        tauri::async_runtime::spawn(async move {
+            let (rd, mut wr) = stream.into_split();
+            let mut line = String::new();
+            let read = tokio::time::timeout(Duration::from_secs(2), BufReader::new(rd.take(256)).read_line(&mut line)).await;
+            let ok = matches!(read, Ok(Ok(n)) if n > 0) && {
+                let mut it = line.split_whitespace();
+                match (it.next(), it.next(), it.next().and_then(|v| v.parse::<u8>().ok()), it.next()) {
+                    (Some("appvol"), Some(pkg), Some(vol), None) => send_app_volume(pkg, vol),
+                    _ => false,
+                }
+            };
+            let _ = wr.write_all(if ok { b"ok\n" } else { b"no\n" }).await;
+        });
+    }
+}
+
 /// Turns the audio relay on or off; the socket is served from the first time it is turned on.
 #[cfg(target_os = "linux")]
 pub fn sync_enabled(app: &AppHandle, on: bool) {
@@ -183,6 +243,7 @@ pub fn sync_enabled(app: &AppHandle, on: bool) {
         std::thread::spawn(autopc_watch);
         let app = app.clone();
         tauri::async_runtime::spawn(async move { serve(app).await });
+        tauri::async_runtime::spawn(serve_ctl());
     }
     send_event(Event::Enabled(on));
     if !on {
@@ -255,7 +316,7 @@ static GRACE_CLOCK: Mutex<GraceClock> = Mutex::new(GraceClock::new());
 pub fn events_of(msg: &PhoneMsg) -> Vec<crate::audiolink_logic::Event> {
     use crate::audiolink_logic::Event;
     match msg {
-        PhoneMsg::Heartbeat | PhoneMsg::Caps | PhoneMsg::Now { .. } | PhoneMsg::Art { .. } => Vec::new(),
+        PhoneMsg::Heartbeat | PhoneMsg::Caps | PhoneMsg::CapsAppVol | PhoneMsg::Now { .. } | PhoneMsg::Art { .. } => Vec::new(),
         PhoneMsg::State { headphones, call, phone_playing } => {
             vec![Event::Call(*call), Event::Headphones(*headphones), Event::PhoneMedia(*phone_playing)]
         }
@@ -766,9 +827,10 @@ async fn client(_app: AppHandle, stream: tokio::net::UnixStream) {
     send_event(Event::Link(true));
     let end = pump(&mut rd, SILENCE, |msg| {
         // What the phone plays, for the island and the wallpaper. Only the current connection speaks for the phone.
-        if matches!(msg, PhoneMsg::Now { .. } | PhoneMsg::Art { .. } | PhoneMsg::Caps) && CURRENT.lock().unwrap().is_current(id) {
-            if msg == PhoneMsg::Caps {
+        if matches!(msg, PhoneMsg::Now { .. } | PhoneMsg::Art { .. } | PhoneMsg::Caps | PhoneMsg::CapsAppVol) && CURRENT.lock().unwrap().is_current(id) {
+            if matches!(msg, PhoneMsg::Caps | PhoneMsg::CapsAppVol) {
                 crate::phonenow::phone_can_read(true);
+                APPVOL_OK.store(msg == PhoneMsg::CapsAppVol, Ordering::SeqCst);
             } else {
                 crate::phonenow::apply(&msg);
             }
@@ -781,6 +843,7 @@ async fn client(_app: AppHandle, stream: tokio::net::UnixStream) {
     writer.abort();
     // A replaced connection ending is not the phone leaving: only the current one speaks for the link.
     if CURRENT.lock().unwrap().release(id) {
+        APPVOL_OK.store(false, Ordering::SeqCst);
         crate::phonenow::clear();
         send_event(Event::Link(false));
     }

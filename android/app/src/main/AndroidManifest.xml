@@ -46,6 +46,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <queries>
+        <package android:name="moe.chensi.volume.coucou" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

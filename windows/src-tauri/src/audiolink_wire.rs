@@ -11,6 +11,7 @@
 // Phone → laptop: one JSON object per line, at most `MAX_LINE` bytes:
 //   {"op":"hb"}
 //   {"op":"caps","now":1}   the phone reads frames 6 and 7 (an older phone drops the link at an unknown frame)
+//   {"op":"caps","now":1,"appvol":1}   the same, and the phone reads frame 8 (8 app_volume: JSON {"pkg","vol"})
 //   {"op":"state","headphones":"phone"|"pc"|"none","call":bool,"phone_playing":bool}
 //   {"op":"now","title":s,"artist":s,"album":s,"status":"Playing"|"Paused"|"Stopped","pos":ms,"len":ms}  (hello says "now":1)
 //   {"op":"art","hash":s,"b64":s}  the cover as base64, at most `MAX_ART` bytes decoded; empty `b64` = no cover
@@ -31,6 +32,8 @@ pub const MAX_ART: usize = 65536;
 pub const MAX_ART_LINE: usize = 90_000;
 /// The computer's cover, as a frame payload (a frame's length is 16 bits).
 pub const MAX_PC_ART: usize = 60_000;
+/// An `AppVolume` frame's JSON.
+pub const MAX_APP_VOLUME: usize = 160;
 /// What the phone is told the audio is. `now` says the computer understands the phone's now-playing lines (an older
 /// computer drops the link at any op it does not know, so the phone sends them only when it reads this).
 pub const HELLO_JSON: &str = r#"{"rate":48000,"channels":2,"fmt":"s16le","now":1}"#;
@@ -48,6 +51,8 @@ pub enum FrameKind {
     PcNow = 6,
     /// The cover of that.
     PcArt = 7,
+    /// Set one phone app's volume: JSON `{"pkg":"com.example","vol":0..100}` (only after `caps` with `appvol`).
+    AppVolume = 8,
 }
 
 /// Prompt: "let go of the headphones" (they are about to move to the computer).
@@ -74,6 +79,8 @@ pub enum PhoneMsg {
     Heartbeat,
     /// The phone reads `PcNow` and `PcArt` frames.
     Caps,
+    /// Like `Caps`, and the phone also reads `AppVolume` frames (`"appvol":1`).
+    CapsAppVol,
     State { headphones: Where, call: bool, phone_playing: bool },
     /// What the phone is playing (empty title and `Stopped` when nothing).
     Now {
@@ -164,6 +171,7 @@ pub fn decode(buf: &[u8]) -> Result<Option<(Frame, usize)>, WireError> {
         5 => (FrameKind::SwapPrompt, 1),
         6 => (FrameKind::PcNow, MAX_NOW_LINE),
         7 => (FrameKind::PcArt, MAX_PC_ART),
+        8 => (FrameKind::AppVolume, MAX_APP_VOLUME),
         other => return Err(WireError::UnknownType(other)),
     };
     let len = u16::from_be_bytes([buf[1], buf[2]]) as usize;
@@ -223,6 +231,7 @@ pub fn parse_phone_line(line: &str) -> Result<PhoneMsg, WireError> {
             Ok(PhoneMsg::Art { hash: hash.to_string(), image })
         }
         Some("hb") => Ok(PhoneMsg::Heartbeat),
+        Some("caps") if v["appvol"].as_i64() == Some(1) => Ok(PhoneMsg::CapsAppVol),
         Some("caps") => Ok(PhoneMsg::Caps),
         Some("state") => {
             let headphones = match v["headphones"].as_str() {
@@ -268,6 +277,7 @@ mod tests {
                 }
                 ("pc_now", Ok(Some((f, n)))) => assert_eq!((f.kind, n), (FrameKind::PcNow, consumed), "{name}"),
                 ("pc_art", Ok(Some((f, n)))) => assert_eq!((f.kind, n), (FrameKind::PcArt, consumed), "{name}"),
+                ("app_volume", Ok(Some((f, n)))) => assert_eq!((f.kind, n), (FrameKind::AppVolume, consumed), "{name}"),
                 ("pause_phone", Ok(Some((f, n)))) => assert_eq!((f.kind, n), (FrameKind::PausePhone, consumed), "{name}"),
                 ("hello", Ok(Some((f, n)))) => {
                     assert_eq!((f.kind, n), (FrameKind::Hello, consumed), "{name}");
@@ -289,6 +299,7 @@ mod tests {
             match (c["result"].as_str().unwrap(), got) {
                 ("heartbeat", Ok(PhoneMsg::Heartbeat)) => {}
                 ("caps", Ok(PhoneMsg::Caps)) => {}
+                ("caps_appvol", Ok(PhoneMsg::CapsAppVol)) => {}
                 ("state", Ok(PhoneMsg::State { headphones, call, phone_playing })) => {
                     let want = match c["headphones"].as_str().unwrap() {
                         "phone" => Where::Phone,

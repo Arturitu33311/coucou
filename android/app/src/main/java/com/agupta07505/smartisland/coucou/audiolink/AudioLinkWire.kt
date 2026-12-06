@@ -11,7 +11,7 @@ package com.agupta07505.smartisland.coucou.audiolink
  * Laptop → phone: frames `[type: u8][len: u16 big-endian][payload]` (1 audio, 2 heartbeat, 3 hello).
  * Phone → laptop: one JSON object per line.
  */
-enum class FrameKind(val id: Int) { Audio(1), Heartbeat(2), Hello(3), PausePhone(4), SwapPrompt(5), PcNow(6), PcArt(7) }
+enum class FrameKind(val id: Int) { Audio(1), Heartbeat(2), Hello(3), PausePhone(4), SwapPrompt(5), PcNow(6), PcArt(7), AppVolume(8) }
 
 class Frame(val kind: FrameKind, val payload: ByteArray)
 
@@ -125,6 +125,7 @@ object AudioLinkWire {
             5 -> FrameKind.SwapPrompt to 1
             6 -> FrameKind.PcNow to 1536
             7 -> FrameKind.PcArt to 60_000
+            8 -> FrameKind.AppVolume to 160
             else -> return Decoded.Bad("unknown type $t")
         }
         val len = ((buf[1].toInt() and 0xff) shl 8) or (buf[2].toInt() and 0xff)
@@ -137,6 +138,18 @@ object AudioLinkWire {
 
     /** Tells the laptop this phone shows what plays there (frames 6 and 7). Sent only to a laptop whose hello has `now`. */
     fun capsLine(): String = """{"op":"caps","now":1}"""
+
+    /** The same, and this phone also sets one app's volume on the laptop's order (frame 8). */
+    fun capsAppVolLine(): String = """{"op":"caps","now":1,"appvol":1}"""
+
+    /** `{"pkg":"com.example","vol":0..100}` of an `AppVolume` frame, or null if it is not a plain one. */
+    fun appVolumeOf(payload: ByteArray): Pair<String, Int>? = runCatching {
+        val o = org.json.JSONObject(String(payload, Charsets.UTF_8))
+        val pkg = o.getString("pkg")
+        val vol = o.getInt("vol")
+        if (pkg.isEmpty() || pkg.length > 100 || !pkg.all { it.isLetterOrDigit() && it.code < 128 || it == '.' || it == '_' } || vol !in 0..100) null
+        else pkg to vol
+    }.getOrNull()
 
     fun stateLine(headphones: Where, call: Boolean, phonePlaying: Boolean): String {
         val at = when (headphones) {

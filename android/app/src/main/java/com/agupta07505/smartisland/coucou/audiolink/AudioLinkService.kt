@@ -266,9 +266,12 @@ class AudioLinkService : Service(), PhoneSignals {
                                         laptopReadsNow = NowWire.helloAllowsNow(d.frame.payload)
                                         resetNowSent()
                                         // A laptop that reads our lines also sends its own music: say we can show it.
-                                        if (laptopReadsNow) sendLine(AudioLinkWire.capsLine())
+                                        if (laptopReadsNow) {
+                                            sendLine(if (AppVolumeBridge.available(this@AudioLinkService)) AudioLinkWire.capsAppVolLine() else AudioLinkWire.capsLine())
+                                        }
                                         pushNow()
                                     }
+                                    FrameKind.AppVolume -> AudioLinkWire.appVolumeOf(d.frame.payload)?.let { (pkg, vol) -> AppVolumeBridge.set(this@AudioLinkService, pkg, vol) }
                                     FrameKind.PcArt -> runCatching { pcCover = NowArt.decodeSmall(d.frame.payload) }
                                     FrameKind.PcNow -> runCatching { showPcNow(d.frame.payload) }.onFailure { Log.d(TAG, "could not show the laptop track: $it") }
                                     FrameKind.Heartbeat -> {}
