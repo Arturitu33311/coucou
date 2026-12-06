@@ -193,11 +193,11 @@ def lanzar(fondo, fps):
     sh("xdotool", "windowmap", ventana)
     if activa:
         sh("xdotool", "windowactivate", activa)
-    time.sleep(3)  # las escenas que el motor no sabe leer mueren aquí
+    ordenar(int(ventana))  # ya en su sitio mientras se comprueba: ni tapa el reproductor ni se hace esperar
+    time.sleep(1.5)  # las escenas que el motor no sabe leer mueren aquí
     if p.poll() is not None:
         return None
     p.ventana = int(ventana)
-    ordenar(p.ventana)
     return p
 
 
