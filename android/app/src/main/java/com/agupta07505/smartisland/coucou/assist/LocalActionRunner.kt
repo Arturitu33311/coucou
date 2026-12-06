@@ -25,6 +25,12 @@ class LocalActionRunner(private val context: Context) {
                 "Te llevo a ${action.place}.",
             )
             is LocalAction.Dial -> start(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(action.number))), "Marcando ${action.number}: solo falta que le des llamar.")
+            is LocalAction.Music -> start(
+                Intent("com.mochyy.mochymusic.action.DJ")
+                    .setClassName("com.mochyy.mochymusic.fast", "com.mochyy.mochymusic.MainActivity")
+                    .putExtra("request", action.request.take(200)),
+                "Va, te lo armo en Mochy.",
+            )
         }
     } catch (_: ActivityNotFoundException) {
         ActionResult(false)

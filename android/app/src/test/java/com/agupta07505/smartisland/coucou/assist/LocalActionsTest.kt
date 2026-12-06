@@ -52,4 +52,14 @@ class LocalActionsTest {
         assertEquals("calc", AppMatcher.best("calculadora", apps)?.packageName)
         assertNull(AppMatcher.best("una alarma rarisima", apps))
     }
+
+    @Test
+    fun musicGoesToTheDjButNotTheTvOrAnAlarm() {
+        for (said in listOf("pon algo triste", "Jinx, ponme música para estudiar", "modo DJ", "pon la de Tu Boda", "reproduce Julieta Venegas", "pon el dj")) {
+            assertEquals(said, true, LocalActions.parse(said) is LocalAction.Music)
+        }
+        for (said in listOf("pon la tele", "pon una alarma a las 7", "pon algo en la tele", "pon la luz", "abre spotify", "busca canciones tristes")) {
+            assertEquals(said, false, LocalActions.parse(said) is LocalAction.Music)
+        }
+    }
 }

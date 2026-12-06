@@ -16,6 +16,8 @@ sealed interface LocalAction {
     data class WebSearch(val query: String) : LocalAction
     data class Navigate(val place: String) : LocalAction
     data class Dial(val number: String) : LocalAction
+    /** Music asked of Jinx: Mochy's DJ plays it. [request] is what was said. */
+    data class Music(val request: String) : LocalAction
 }
 
 enum class SettingsPage { General, Wifi, Bluetooth, Display, Battery, Notifications, Accessibility, Sound, Location, Apps, Data, DoNotDisturb, Storage }
@@ -30,6 +32,15 @@ object LocalActions {
     private val SEARCH = Regex("^(busca|buscar|buscame|googlea|investiga|search for|search|google)\\s+(en internet |en google |en la web |online )?(.+)$")
     private val NAV = Regex("^(llevame|navega|navegame|como llego|como llegar|ruta|rutas|navigate to|directions to|take me)\\s+(a |al |hacia |hasta |to )?(.+)$")
     private val DIAL = Regex("^(llama|llamar|marca|marcar|call|dial)\\s+(al |a |el |to )?(.+)$")
+
+    // music words are required ("pon la tele" and "pon una alarma" are not for the DJ)
+    private val MUSIC = Regex(
+        "^(modo dj|dj)\\b.*|" +
+            "^(pon|ponme|poner|reproduce|reproducir|toca|tocame|quiero (oir|escuchar)|play)\\b.*\\b(musica|cancion|canciones|rolas?|rolitas?|dj|playlist|music|song)\\b.*|" +
+            "^(reproduce|reproducir|tocame|quiero escuchar)\\s+.+|" +
+            "^(pon|ponme)\\s+(algo\\s+(triste|alegre|tranquilo|movido|relajante|romantico|nuevo|parecido|de|para)\\b|la de\\s).*",
+    )
+    private val NOT_MUSIC = Regex("\\b(tele|television|tv|alarma|temporizador|timer|recordatorio|luz|luces)\\b")
 
     private val SETTINGS_WORDS = listOf(
         SettingsPage.Wifi to listOf("wifi", "wi-fi", "wi fi", "internet inalambrico"),
@@ -52,6 +63,7 @@ object LocalActions {
         if (t.isEmpty() || t.length > 120) return null
         repeat(3) { t = FILLER.replace(t, "").trim() }
 
+        if (MUSIC.matches(t) && !NOT_MUSIC.containsMatchIn(t)) return LocalAction.Music(raw.trim())
         SEARCH.matchEntire(t)?.let { return LocalAction.WebSearch(it.groupValues[3].trim()).takeIf { a -> a.query.isNotEmpty() } }
         NAV.matchEntire(t)?.let { return LocalAction.Navigate(it.groupValues[3].trim()).takeIf { a -> a.place.isNotEmpty() } }
         DIAL.matchEntire(t)?.let { m ->
