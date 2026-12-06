@@ -118,7 +118,14 @@ android {
     }
 }
 
+// "Hey Jinx": the keyword spotter and its model are downloaded (checksummed) rather than kept in git.
+val fetchWakeAssets by tasks.registering(Exec::class) {
+    commandLine("bash", "${rootDir}/scripts/fetch-wake-assets.sh")
+}
+tasks.named("preBuild") { dependsOn(fetchWakeAssets) }
+
 dependencies {
+    implementation(files("libs/sherpa-onnx.jar"))
     val composeBom = platform("androidx.compose:compose-bom:2026.02.01")
 
     implementation(composeBom)

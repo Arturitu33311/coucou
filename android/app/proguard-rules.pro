@@ -47,3 +47,6 @@
     public java.lang.String getAction();
     public java.lang.CharSequence getName();
 }
+
+# Hey Jinx: the keyword spotter is called from native code
+-keep class com.k2fsa.sherpa.onnx.** { *; }

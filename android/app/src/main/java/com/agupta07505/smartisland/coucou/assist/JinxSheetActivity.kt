@@ -99,13 +99,23 @@ class JinxSheetActivity : ComponentActivity() {
     /** Counts invocations while this screen lives (it is single-task: the gesture again arrives as a new intent). */
     internal var invocations by androidx.compose.runtime.mutableIntStateOf(0)
 
+    /** Opened by "hey Jinx": start listening as soon as the screen is up. */
+    internal var listenNow by androidx.compose.runtime.mutableStateOf(false)
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         invocations++
+        if (intent.getBooleanExtra(EXTRA_LISTEN, false)) listenNow = true
+    }
+
+    override fun onStart() {
+        super.onStart()
+        com.agupta07505.smartisland.coucou.assist.wake.WakeService.sheetOpen(this, true)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        listenNow = intent?.getBooleanExtra(EXTRA_LISTEN, false) == true
         enableEdgeToEdge()
         setContent {
             CoucouTheme {
@@ -120,8 +130,13 @@ class JinxSheetActivity : ComponentActivity() {
         }
     }
 
+    companion object {
+        const val EXTRA_LISTEN = "listen"
+    }
+
     override fun onStop() {
         super.onStop()
+        com.agupta07505.smartisland.coucou.assist.wake.WakeService.sheetOpen(this, false)
         // The screen it read belongs to this visit.
         if (!askingPermission && !isChangingConfigurations) { ScreenHolder.clear(); BackdropHolder.clear() }
     }
@@ -208,6 +223,12 @@ internal fun JinxDock(onClose: () -> Unit, onOpenFull: () -> Unit) {
         } else {
             activity?.askingPermission = true
             askMic.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    LaunchedEffect(activity?.listenNow) {
+        if (activity?.listenNow == true) {
+            activity.listenNow = false
+            onMic()
         }
     }
     fun sendTyped() {

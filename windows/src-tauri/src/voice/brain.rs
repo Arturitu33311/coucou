@@ -62,6 +62,14 @@ fn tools() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "dj",
+            "description": "Jinx the DJ on this computer: she picks and plays a block of songs on YouTube Music and announces them. Use it when the user asks for songs, a style, a mood or just music (\"pon algo triste\", \"ponme a Fuerza Regida\", \"música para estudiar\", \"pon Tu Boda\"). Pass what they asked for as `request`, in their words; empty when they want her choice.",
+            "input_schema": {
+                "type": "object",
+                "properties": { "request": { "type": "string", "description": "What they asked for, as they said it; empty for her choice." } }
+            }
+        }),
+        json!({
             "name": "service_info",
             "description": "Read the user's real data that Coucou already has, as JSON: the active pills, the agent sessions (Claude Code, Codex…) and what they are doing, Claude or Codex plan usage, Spotify now playing, and the services' latest data (Stripe, GitHub, Vercel, Resend, n8n, Notion, Cal.com).",
             "input_schema": { "type": "object", "properties": {} }
@@ -98,6 +106,7 @@ fn system_prompt(pills: &str, web_search: bool) -> String {
 Everything you write is read aloud: answer in the language the user spoke, in one or two short sentences, \
 no markdown, no lists, no emojis, no links.\n\
 You are the quick version of Jinx: you have no long memory. Act with the tools instead of describing: pills, music, \
+dj (songs, styles or moods asked for by voice: she plays them and speaks, so say nothing more than a few words), \
 service_info for the user's own data, open_app, prepare_email{web}. Use casa for anything at home (TV, lights, volume, heating) \
 and say what you did in a few words; use jinx to hand over what needs her memory, notes, mail, scheduling or the \
 computer's real tools, and then only say that you passed it on. Never invent the user's data; if you do not know, say so.\n\
@@ -254,7 +263,7 @@ impl Brain {
         crate::or_brain::trim(&mut self.or_messages, 12);
         let mut declared = tools();
         declared.extend(super::home::tools(app));
-        declared.retain(|t| matches!(t["name"].as_str(), Some("pills" | "music" | "casa" | "open_app")));
+        declared.retain(|t| matches!(t["name"].as_str(), Some("pills" | "music" | "dj" | "casa" | "open_app")));
         let tools = crate::or_brain::function_tools(&declared);
         let mut acted = false;
         let mut spoken = String::new();

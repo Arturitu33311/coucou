@@ -618,6 +618,7 @@ pub fn run_tool(app: &AppHandle, name: &str, input: &Value) -> (String, bool) {
         "casa" => home::ask_home(input["request"].as_str().unwrap_or("")),
         "jinx" => home::pass_to_jinx(app, input["request"].as_str().unwrap_or("")),
         "music" => music(app, input),
+        "dj" => dj(input["request"].as_str().unwrap_or("")),
         "open_app" => open_app(input["name"].as_str().unwrap_or("")),
         "prepare_email" => {
             let to = input["recipient"].as_str().unwrap_or("").trim().to_string();
@@ -642,6 +643,25 @@ pub fn run_tool(app: &AppHandle, name: &str, input: &Value) -> (String, bool) {
             (format!("The mail app opened with the email to {to}. Nothing is sent until the user sends it."), true)
         }
         _ => (format!("unknown tool {name}"), false),
+    }
+}
+
+/// Jinx as DJ: she picks, plays and talks on her own (player/jinx_dj.rs), so this only starts her, without waiting.
+fn dj(request: &str) -> (String, bool) {
+    #[cfg(target_os = "linux")]
+    {
+        let request: String = request.trim().chars().take(200).collect();
+        tauri::async_runtime::spawn(async move {
+            if let Err(err) = crate::player::player_jinx_dj(request).await {
+                crate::log::line(format!("voice: the DJ could not start: {err}"));
+            }
+        });
+        ("The DJ is putting a block together; she will speak and start it herself. Say only a few words.".into(), true)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = request;
+        ("The DJ only works on Linux here; use the music tool instead.".into(), false)
     }
 }
 

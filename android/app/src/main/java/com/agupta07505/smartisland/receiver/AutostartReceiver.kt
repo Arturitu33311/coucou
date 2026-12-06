@@ -37,6 +37,8 @@ class AutostartReceiver : BroadcastReceiver() {
 
             // Coucou's reminders: an alarm does not survive a restart or an update.
             com.agupta07505.smartisland.coucou.ReminderScheduler.rearm(context)
+            // "Hey Jinx", when it is on (a microphone service may be refused from the background: it is logged, and starts when the app opens).
+            com.agupta07505.smartisland.coucou.assist.wake.WakeService.apply(context)
 
             val pendingResult = goAsync()
             CoroutineScope(Dispatchers.IO).launch {

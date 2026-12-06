@@ -18,6 +18,8 @@ const BOOT_POLL: Duration = Duration::from_millis(100);
 const BOOT_MAX: Duration = Duration::from_secs(3);
 /// After `loadfile`, how long to wait for the song to start (or fail) before calling it started.
 const SETTLE: Duration = Duration::from_secs(3);
+/// After starting the music mpv: time for its MPRIS plugin to hook in before the first song is loaded.
+const PLUGIN_READY: Duration = Duration::from_millis(700);
 
 pub fn socket_path() -> PathBuf {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
@@ -98,15 +100,20 @@ async fn play_at(
     video_id: &str,
     settle: Duration,
 ) -> Result<(), String> {
-    let stream = connect_or_launch(sock, launcher).await?;
+    let (stream, launched) = connect_or_launch(sock, launcher).await?;
+    if launched {
+        // The socket answers before mpv's MPRIS plugin has hooked in: a song loaded now would play
+        // while MPRIS (so the island, the player and the notch) keeps saying "stopped".
+        tokio::time::sleep(PLUGIN_READY).await;
+    }
     let url = format!("https://music.youtube.com/watch?v={video_id}");
     send(stream, &["loadfile", &url, "replace"], Some(settle)).await
 }
 
 /// A connection to the mpv on `sock`, starting it with `launcher` when none answers.
-async fn connect_or_launch(sock: &Path, launcher: impl Fn() -> io::Result<()>) -> Result<UnixStream, String> {
+async fn connect_or_launch(sock: &Path, launcher: impl Fn() -> io::Result<()>) -> Result<(UnixStream, bool), String> {
     Ok(match UnixStream::connect(sock).await {
-        Ok(s) => s,
+        Ok(s) => (s, false),
         Err(_) => {
             let _ = std::fs::remove_file(sock);
             launcher().map_err(|e| tf("Couldn't start mpv: {error}", &[("error", &e.to_string())]))?;
@@ -115,7 +122,7 @@ async fn connect_or_launch(sock: &Path, launcher: impl Fn() -> io::Result<()>) -
                 tokio::time::sleep(BOOT_POLL).await;
                 waited += BOOT_POLL;
                 if let Ok(s) = UnixStream::connect(sock).await {
-                    break s;
+                    break (s, true);
                 }
                 if waited >= BOOT_MAX {
                     return Err(t("mpv didn't start in time"));
@@ -144,7 +151,7 @@ pub async fn play_video(url: &str, wid: u64, start_s: f64) -> Result<(), String>
     let stream = {
         let _one = VIDEO_LAUNCH.lock().await;
         let s2 = sock.clone();
-        connect_or_launch(&sock, move || launch_video_mpv(&s2, wid)).await?
+        connect_or_launch(&sock, move || launch_video_mpv(&s2, wid)).await?.0
     };
     let opts = format!("start={:.2}", start_s.max(0.0));
     let shown = send(stream, &["loadfile", url, "replace", &opts], Some(VIDEO_SETTLE)).await;

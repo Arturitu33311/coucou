@@ -15,7 +15,22 @@ import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
 
 /** What Android binds to when Jinx is the chosen assistant. It has nothing to do until a session is shown. */
-class JinxVoiceInteractionService : VoiceInteractionService()
+class JinxVoiceInteractionService : VoiceInteractionService() {
+    override fun onReady() {
+        super.onReady()
+        instance = this
+    }
+
+    override fun onShutdown() {
+        if (instance === this) instance = null
+        super.onShutdown()
+    }
+
+    companion object {
+        /** The system-bound assistant, once ready: the one way to open Jinx from the background ("hey Jinx"). */
+        @Volatile var instance: JinxVoiceInteractionService? = null
+    }
+}
 
 class JinxSessionService : VoiceInteractionSessionService() {
     override fun onNewSession(args: Bundle?): VoiceInteractionSession = JinxSession(this)
@@ -26,7 +41,10 @@ class JinxSession(private val service: JinxSessionService) : VoiceInteractionSes
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         startAssistantActivity(
-            Intent(service, JinxSheetActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(service, JinxSheetActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // "hey Jinx": the sheet opens already listening
+                .putExtra(JinxSheetActivity.EXTRA_LISTEN, args?.getBoolean(JinxSheetActivity.EXTRA_LISTEN) == true),
         )
         finish()
     }

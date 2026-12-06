@@ -35,6 +35,11 @@ object DeviceActivity {
     /** The laptop is playing something: Mochi dances here too when he is the one on screen. */
     val peerMusic: StateFlow<Boolean> = _peerMusic.asStateFlow()
 
+    private val _pcActive = MutableStateFlow(false)
+
+    /** The laptop is the device with Mochi's presence (so it is the one to answer "OK Coucou"; the phone can stop listening). */
+    val pcActive: StateFlow<Boolean> = _pcActive.asStateFlow()
+
     private val _peerNews = MutableStateFlow(false)
 
     /** Something just arrived on the laptop: a moment of surprise for Mochi here. */
@@ -185,6 +190,7 @@ object DeviceActivity {
         }
         previous = winner
         _active.value = winner == myId
+        _pcActive.value = winner == Arbiter.LAPTOP
         val alive = p != null && now - p.at <= Arbiter.FRESH_MS
         _peerMusic.value = alive && p != null && p.music
         _peerLimit.value = alive && p != null && p.limit

@@ -134,6 +134,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- "Hey Jinx": listens for the phrase (in memory, nothing kept) while the laptop is not the one answering. -->
+        <service
+            android:name=".coucou.assist.wake.WakeService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <service
             android:name=".coucou.notas.NotasService"
             android:exported="false"

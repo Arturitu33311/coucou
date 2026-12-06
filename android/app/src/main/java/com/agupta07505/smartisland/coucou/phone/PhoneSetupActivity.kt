@@ -368,6 +368,7 @@ internal fun Setup(modifier: Modifier = Modifier) {
             )
             PresenceCard()
             QuickJinxCard()
+            HeyJinxCard()
             AudioLinkCard()
         }
         error?.let { Text(it, color = CoucouColors.Warning, fontSize = 12.5.sp) }
@@ -437,6 +438,41 @@ private fun QuickJinxCard() {
             saved = true
         }) { Text("Guardar la llave") }
         StatusLine(if (saved) "llave guardada" else "falta la llave", if (saved) Tone.Good else Tone.Warn)
+    }
+}
+
+/**
+ * « Hey Jinx »: the phone listens for the phrase and opens Jinx already listening. It rests while the laptop has the
+ * presence (the laptop answers « OK Coucou »), in a call, or when another app records. Off until turned on.
+ */
+@Composable
+private fun HeyJinxCard() {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(com.agupta07505.smartisland.coucou.assist.wake.WakeSettings.enabled(context)) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val askMic = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) { on = true; com.agupta07505.smartisland.coucou.assist.wake.WakeSettings.set(context, true) }
+        else note = "Sin el permiso del micrófono no puedo escuchar la frase."
+    }
+    SectionCard(
+        title = "6 · Hey Jinx",
+        subtitle = "Di « hey Jinx » y ella te escucha, aunque la pantalla esté apagada. La frase se detecta aquí en el teléfono: " +
+            "no se guarda ni se envía audio. Descansa cuando la laptop tiene la presencia (ella contesta « OK Coucou »), en llamadas y " +
+            "mientras otra app graba, para gastar poca batería.",
+    ) {
+        SwitchRow(
+            title = "Escuchar « hey Jinx »",
+            checked = on,
+            onChange = { want ->
+                note = null
+                if (!want) { on = false; com.agupta07505.smartisland.coucou.assist.wake.WakeSettings.set(context, false) }
+                else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    on = true; com.agupta07505.smartisland.coucou.assist.wake.WakeSettings.set(context, true)
+                } else askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+            },
+        )
+        note?.let { StatusLine(it, Tone.Warn) }
     }
 }
 
