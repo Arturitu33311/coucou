@@ -121,6 +121,12 @@ class WakeService : Service() {
         var record: AudioRecord? = null
         var peak = 0
         var chunks = 0
+        // Debug builds only: the last 4 s are kept in memory and saved when something loud was said, to tune the phrase
+        // on the real voice. Never in a release build.
+        val debugRing = if (com.agupta07505.smartisland.BuildConfig.DEBUG) ShortArray(WakeEngine.SAMPLE_RATE * 4) else null
+        var ringAt = 0
+        var saveAt = 0L
+        var lastSave = 0L
         try {
             while (!stopRequested) {
                 val should = WakeGate.shouldListen(state()) &&
@@ -143,8 +149,25 @@ class WakeService : Service() {
                 val n = record.read(chunk, 0, chunk.size)
                 if (n <= 0) { Thread.sleep(50); continue }
                 // one line every 3 s with the loudest sample heard: tells "the phone hears me" from "it hears nothing"
-                for (i in 0 until n) peak = maxOf(peak, kotlin.math.abs(chunk[i].toInt()))
-                if (++chunks % 30 == 0) { Log.d(TAG, "listening, peak=$peak/32767"); peak = 0 }
+                var chunkPeak = 0
+                var diffSq = 0L
+                for (i in 0 until n) {
+                    chunkPeak = maxOf(chunkPeak, kotlin.math.abs(chunk[i].toInt()))
+                    if (i > 0) { val d = chunk[i] - chunk[i - 1]; diffSq += d * d }
+                }
+                peak = maxOf(peak, chunkPeak)
+                // energy above the rumble (the first difference is a high-pass): voice, not handling thumps
+                val voiceRms = kotlin.math.sqrt(diffSq.toDouble() / n)
+                if (debugRing != null) {
+                    for (i in 0 until n) { debugRing[ringAt] = chunk[i]; ringAt = (ringAt + 1) % debugRing.size }
+                    val now = System.currentTimeMillis()
+                    if (voiceRms > 500 && chunkPeak < 32000 && saveAt == 0L && now - lastSave > 3500) saveAt = now + 1500
+                    if (saveAt != 0L && now >= saveAt) {
+                        saveAt = 0L; lastSave = now
+                        saveDebug(debugRing, ringAt)
+                    }
+                }
+                if (++chunks % 30 == 0) { Log.d(TAG, "listening, peak=$peak/32767 voice=${voiceRms.toInt()}"); peak = 0 }
                 if (engine.feed(chunk, n) && System.currentTimeMillis() - lastHit > DEBOUNCE_MS) {
                     lastHit = System.currentTimeMillis()
                     // The recognizer that follows needs the microphone: let go of it first.
@@ -160,6 +183,22 @@ class WakeService : Service() {
             runCatching { record?.release() }
             listening = false
             engine.close()
+        }
+    }
+
+    /** Writes the ring (oldest sample first) as a WAV in the app's external files dir, for `adb pull`. Debug builds only. */
+    private fun saveDebug(ring: ShortArray, at: Int) {
+        runCatching {
+            val dir = java.io.File(getExternalFilesDir(null), "wake-debug").apply { mkdirs() }
+            val f = java.io.File(dir, "clip-${System.currentTimeMillis()}.wav")
+            val pcm = java.nio.ByteBuffer.allocate(ring.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            for (i in ring.indices) pcm.putShort(ring[(at + i) % ring.size])
+            val hdr = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            hdr.put("RIFF".toByteArray()).putInt(36 + pcm.capacity()).put("WAVEfmt ".toByteArray()).putInt(16)
+                .putShort(1).putShort(1).putInt(WakeEngine.SAMPLE_RATE).putInt(WakeEngine.SAMPLE_RATE * 2).putShort(2).putShort(16)
+                .put("data".toByteArray()).putInt(pcm.capacity())
+            f.outputStream().use { it.write(hdr.array()); it.write(pcm.array()) }
+            Log.d(TAG, "saved ${f.name}")
         }
     }
 

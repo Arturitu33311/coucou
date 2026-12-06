@@ -21,10 +21,15 @@ los contratos de presencia no cambian.
 `app/libs/sherpa-onnx.jar`, `jniLibs/arm64-v8a/` y `assets/wake/` (todo ignorado por git). Solo arm64.
 
 ## Afinación
-Probado con voces sintéticas (Piper, 3 voces inglesas): refuerzo 3.5, umbral 0.1 y cinco pronunciaciones (hey/hi jinx, jinks, ginx, yinx) detectan 11 de 12 frases y no se activan con
+Probado con voces sintéticas (Piper, 3 voces inglesas): refuerzo 3.5, umbral 0.1 y seis pronunciaciones (hey/hi/ey jinx, jinks, ginx, yinx) detectan 11 de 12 frases y no se activan con
 41 frases distintas (« Hey Ginger », « He thinks it works », « Hey Siri »…). Falta medirlo con la voz real y con música sonando.
 Si se activa de más, subir el umbral (0.25); si no te oye, bajarlo (0.15) o subir el refuerzo.
 
 ## Límites de Android
 Un servicio de micrófono no puede arrancar desde segundo plano: tras reiniciar el teléfono empieza al abrir la app
 (el receptor de arranque lo intenta y lo deja anotado si Android lo rechaza).
+
+## Cómo detecta la PC (y por qué el teléfono ahora también el nombre solo)
+En la PC « OK Coucou » transcribe y compara con grafías sueltas: el nombre « Jinx » solo ya despierta, y « hey / ey / oye / ok / hola » son
+opcionales. En el teléfono el detector de frase con « hey » fallaba cuando la persona decía « ey » sin la h, así que el archivo de
+frases lleva también el nombre solo (JINX, JINKS, GINX, YINX). En voces sintéticas: 14 de 15 frases con el nombre, 0 falsos con otras palabras.
