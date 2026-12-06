@@ -131,3 +131,12 @@ export function nextIsDj(enabled: boolean, queued: number, player: string): bool
 export function videoKeyOf(t: { title: string; artists: string[] } | null): string {
   return t && t.title.trim() ? [t.title.trim().toLowerCase(), t.artists.join(",").toLowerCase()].join("\u001f") : "";
 }
+
+/** How long the pointer must be still before the resting desktop clears again. */
+export const REST_AFTER_MS = 6000;
+
+/** The desktop rests (only the clock and one thin line stay) while a rotation wallpaper is up, nothing plays
+ *  and the pointer has been still. */
+export function resting(hasWallpaper: boolean, status: string | undefined, movedAt: number, now: number): boolean {
+  return hasWallpaper && status !== "Playing" && now - movedAt >= REST_AFTER_MS;
+}

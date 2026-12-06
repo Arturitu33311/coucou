@@ -47,7 +47,7 @@ OFFICIAL_EDITS = ["radio edit", "official version", "version oficial"]
 OFFICIAL = "MUSIC_VIDEO_TYPE_OMV"
 # Audio-only stills, covers and visualizers: also last resort.
 WEAK_WORDS = ["audio", "cover", "visualizer", "visualiser"]
-PICKS_VERSION = "v4|"  # cache key prefix: a change of the scoring drops what older versions remembered
+PICKS_VERSION = "v5|"  # cache key prefix: a change of the scoring drops what older versions remembered
 SAME_LENGTH_S = 5      # this close to the song's length: same timeline, offset 0
 MAX_INTRO_S = 120      # a longer official video is lined up by its audio, up to this much extra
 MIN_CORR = 0.40        # the alignment's band correlation must reach this (true pairs 0.59-0.99, other songs <= 0.25)
@@ -122,7 +122,12 @@ def score(r, extra, own, wanted):
     sc += 4.0 if r.get("videoType") == "MUSIC_VIDEO_TYPE_OMV" else 0.0
     sc += 3.0 if abs(extra) <= SAME_LENGTH_S else 0.0
     sc -= 5.0 if is_lyric(r, own) else 0.0
-    sc -= 8.0 if any(has_words(w, rt) and not has_words(w, own) for w in WEAK_WORDS) else 0.0
+    # the artist's own "Official Visualizer" is a filmed piece, not a still: barely penalised, so how much it is
+    # watched decides between it and another official upload
+    if r.get("videoType") == OFFICIAL and has_words("official visualizer", rt):
+        sc -= 1.0
+    else:
+        sc -= 8.0 if any(has_words(w, rt) and not has_words(w, own) for w in WEAK_WORDS) else 0.0
     return sc
 
 
@@ -388,6 +393,15 @@ def selftest_pick():
     joined = {"videoId": "x", "title": "7-3", "videoType": OFFICIAL, "duration_seconds": 190,
               "artists": [{"name": "Peso Pluma"}, {"name": "Tito Double P"}]}
     assert candidates([joined], "7-3", split_artists(["Tito Double P, Peso Pluma"]), 189)
+    # "A TU NOMBRE": the artist's filmed "Official Visualizer" (48M) over a plain-titled lyric animation (3M),
+    # but an official video watched nearly as much still beats a visualizer
+    v = lambda vid, views_, t: r(vid, 248, views_, t, "Junior H")
+    got = candidates([v("letra_animada", "3.3M", "A TU NOMBRE"), v("visualizer", "48M", "Junior H - A TU NOMBRE [Official Visualizer]")],
+                     "A TU NOMBRE", ["Junior H"], 248)
+    assert [x["videoId"] for _, x in got][0] == "visualizer", got
+    got = candidates([v("video", "20M", "A TU NOMBRE"), v("visualizer", "48M", "A TU NOMBRE (Official Visualizer)")],
+                     "A TU NOMBRE", ["Junior H"], 248)
+    assert [x["videoId"] for _, x in got][0] == "video", got
     print("selftest: best official video first, lyric cuts last: ok")
 
 

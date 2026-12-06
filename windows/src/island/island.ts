@@ -1633,6 +1633,8 @@ export class Island {
   // ── DOM sync ────────────────────────────────────────────────────────────────
 
   private syncDom() {
+    // a white halo while it sits over the bare desktop, so it stands out from black wallpapers
+    this.islandEl.classList.toggle("on-desktop", State.desktopPlayerShown);
     const expanded = State.mode === "expanded";
     const greetingActive = expanded && State.view === "greeting";
 

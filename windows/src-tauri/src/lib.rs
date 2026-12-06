@@ -1490,6 +1490,7 @@ pub fn run() {
             question_answer,
             music::music_state,
             desktop_player::visibility::desktop_is_visible,
+            desktop_player::visibility::desktop_has_wallpaper,
             music::music_control,
             audiolink::audiolink_swap,
             audiolink::audiolink_own_sound,

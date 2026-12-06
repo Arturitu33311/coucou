@@ -1,0 +1,99 @@
+/* Black and white desktop, in the manner of the wallpapers it sits on ("NEVER WILL BE"): white on black, hairlines
+   instead of glass, spaced capitals, and the middle of the screen left to the picture. Loaded last, over
+   desktop.css / immersive.css / kinetic.css. */
+
+html, body { background: #000; }
+
+/* a rotation wallpaper lies just under this window: let it show, as with the video */
+html.has-wallpaper, html.has-wallpaper body, html.has-video, html.has-video body { background: transparent; }
+html.has-wallpaper #dp .dp-scene,
+html.has-wallpaper #dp .dp-art,
+html.has-wallpaper #dp .dp-wash,
+html.has-wallpaper #dp .dp-halo { opacity: 0; }
+
+/* the light along the screen's edges moved to the island (style.css #island.on-desktop) */
+.dp-edge { display: none; }
+.dp-floor { height: 34%; background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.72) 100%); }
+
+/* ── Places: everything touchable sits low and centred ── */
+#dp-search { left: 610px; top: 812px; width: 700px; }
+#dp-bar { left: 560px; top: 880px; width: 800px; }
+
+/* ── Surfaces: no glass ── */
+.lg, #dp-recents .lg {
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.lg::before, #dp.flat3d .lg.tilt::after { display: none; }
+.cover, .dp-res-cover { filter: grayscale(1) contrast(1.08); }
+.cover::before, .cover::after { display: none; }
+
+/* ── Clock and battery ── */
+.dp-time { left: 96px; top: 64px; }
+.dp-date { font-size: 16px; font-weight: 500; letter-spacing: 6px; text-transform: uppercase; color: rgba(255, 255, 255, 0.7); }
+.dp-clock { scale: 0.66; transform-origin: top left; }
+.lg.dp-gauge { background: transparent; border-color: transparent; }
+
+/* ── Continue listening: a plain list ── */
+#dp-recents { left: 56px; }
+.dp-recents-header { background: transparent; border-color: transparent; padding-left: 0; }
+.dp-recents-title { font-size: 12px; letter-spacing: 4px; text-transform: uppercase; color: rgba(255, 255, 255, 0.6); }
+#dp-recents .lg.dp-now-card { border-radius: 4px; border-color: rgba(255, 255, 255, 0.2); }
+#dp-recents .lg.dp-recent-row { background: transparent; border-color: transparent; border-bottom-color: rgba(255, 255, 255, 0.1); border-radius: 0; }
+#dp-recents .lg.dp-recent-row:hover { background: rgba(255, 255, 255, 0.1); }
+.dp-recent-badge, .dp-res-badge { background: #fff !important; width: 4px; height: 4px; opacity: 0.6; }
+
+/* ── Search: a hairline under the words ── */
+.lg.dp-search-bar { background: rgba(0, 0, 0, 0.35); border-color: transparent; border-bottom-color: rgba(255, 255, 255, 0.4); border-radius: 0; padding: 8px 4px; }
+#dp-search-input { font-size: 15px; letter-spacing: 1px; }
+.dp-search-bar::after { display: none; }
+.dp-search-bar:focus-within { border-bottom-color: #fff; }
+.dp-search-sources { background: transparent; }
+.dp-src-btn { border-radius: 0; font-weight: 600; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: rgba(255, 255, 255, 0.55); }
+.dp-src-btn.active, .dp-search-login-btn { background: #fff; color: #000; }
+.lg.dp-search-results, .lg.dp-feedback { background: rgba(0, 0, 0, 0.86); border-radius: 6px; }
+
+/* ── Player bar: no box, a wavy line (Mochy's) ── */
+.lg.dp-player-bar { background: transparent; border-color: transparent; padding: 4px 0; }
+.dp-bar-play-btn { background: transparent; color: #fff; border: 1px solid rgba(255, 255, 255, 0.6); }
+.dp-bar-btn, .dp-bar-play-btn { border-radius: 999px; }
+.dp-bar-cover { border-radius: 4px; }
+.dp-bar-title { letter-spacing: 1px; }
+.dp-bar-track { height: 16px; background: transparent; overflow: visible; }
+.dp-bar-track:hover { transform: none; }
+.dp-bar-wave { display: block; overflow: visible; }
+.dp-bar-rest { stroke: rgba(255, 255, 255, 0.22); stroke-width: 2; }
+.dp-bar-played { fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.dp-bar-dot { fill: #fff; }
+
+/* ── The line being sung: word by word (kinetic.ts), small, under the bar ── */
+#dp:not(.immersive) .dp-lyric { display: none; }
+#dp:not(.immersive) .dp-kinetic { display: flex; left: 310px; right: 310px; top: 960px; bottom: auto; height: 100px; justify-content: flex-start; }
+#dp:not(.immersive) .dp-kinetic.on { opacity: 1; }
+#dp:not(.immersive)[data-lyr="top"] .dp-kinetic { top: 40px; }
+#dp:not(.immersive) .k-stage { min-height: 52px; }
+#dp:not(.immersive) .k-line { font-size: 34px; font-weight: 700; }
+#dp:not(.immersive) .k-next { margin-top: 6px; font-size: 17px; }
+
+/* ── At rest: the picture, the time and one thin line ── */
+#dp-recents, #dp-search, .dp-gauge, .dp-bar-controls, .dp-bar-actions, .dp-bar-cover, .dp-bar-sub, .dp-bar-time, .dp-floor, #dp-bar, .dp-time {
+  transition: opacity 0.7s ease, translate 0.7s ease;
+}
+#dp.resting #dp-recents,
+#dp.resting #dp-search,
+#dp.resting .dp-gauge,
+#dp.resting .dp-bar-controls,
+#dp.resting .dp-bar-actions,
+#dp.resting .dp-bar-cover,
+#dp.resting .dp-bar-sub,
+#dp.resting .dp-bar-time { opacity: 0; pointer-events: none; }
+#dp.resting .dp-floor { opacity: 0; }
+#dp.resting .dp-time { opacity: 0.75; }
+#dp.resting #dp-bar { opacity: 0.45; translate: 0 90px; }
+
+@media (prefers-reduced-motion: reduce) {
+  #dp-recents, #dp-search, #dp-bar, .dp-time, .dp-gauge { transition: none; }
+}

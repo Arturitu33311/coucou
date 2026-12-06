@@ -27,6 +27,21 @@ export function formatTime(ms: number): string {
   return `${m}:${s < 10 ? "0" : ""}${s}`;
 }
 
+/** The played part of the progress line as an SVG path in a 16-tall box: a wave of height `amp` (Mochy's
+ *  "wavy" seek bar), straight when `amp` is 0. `phase` moves it along while the song plays. */
+export function wavePath(width: number, amp: number, phase: number): string {
+  if (width <= 0) return "";
+  const y = (x: number) => (amp ? Number((8 + amp * Math.sin(x / 5 - phase)).toFixed(2)) : 8);
+  if (!amp) return `M0 8 L${width} 8`;
+  let path = `M0 ${y(0)}`;
+  for (let x = 4; x < width; x += 4) path += ` L${x} ${y(x)}`;
+  return `${path} L${width} ${y(width)}`;
+}
+
+/** The wave's height while playing, and how often it moves (WebKit paints it on the CPU: a small line, 15 a second). */
+const WAVE_AMP = 3.2;
+const WAVE_MS = 66;
+
 export function buildPlayerBar(container: HTMLElement, onLyrics: () => void): PlayerBarView {
   container.className = "lg dp-player-bar";
   container.innerHTML = `
@@ -59,7 +74,11 @@ export function buildPlayerBar(container: HTMLElement, onLyrics: () => void): Pl
         <span class="dp-bar-time">0:00 / 0:00</span>
       </div>
       <div class="dp-bar-track" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
-        <div class="dp-bar-fill" style="transform: scaleX(0);"></div>
+        <svg class="dp-bar-wave" width="100%" height="16" aria-hidden="true">
+          <line class="dp-bar-rest" x1="0" y1="8" x2="100%" y2="8"></line>
+          <path class="dp-bar-played" d=""></path>
+          <circle class="dp-bar-dot" cx="0" cy="8" r="4.5"></circle>
+        </svg>
       </div>
       <span class="dp-bar-sub">Coucou</span>
     </div>
@@ -86,7 +105,9 @@ export function buildPlayerBar(container: HTMLElement, onLyrics: () => void): Pl
   const coverEl = container.querySelector<HTMLElement>(".dp-bar-cover")!;
   const titleEl = container.querySelector<HTMLElement>(".dp-bar-title")!;
   const timeEl = container.querySelector<HTMLElement>(".dp-bar-time")!;
-  const fillEl = container.querySelector<HTMLElement>(".dp-bar-fill")!;
+  const playedEl = container.querySelector<SVGPathElement>(".dp-bar-played")!;
+  const restEl = container.querySelector<SVGLineElement>(".dp-bar-rest")!;
+  const dotEl = container.querySelector<SVGCircleElement>(".dp-bar-dot")!;
   const trackEl = container.querySelector<HTMLElement>(".dp-bar-track")!;
   const subEl = container.querySelector<HTMLElement>(".dp-bar-sub")!;
 
@@ -114,18 +135,47 @@ export function buildPlayerBar(container: HTMLElement, onLyrics: () => void): Pl
     void Bridge.musicControl("seek", seekMs);
   });
 
+  let ratio = 0;
+  let phase = 0;
+  let waveTimer: number | null = null;
+
+  function drawWave(next: number) {
+    ratio = next;
+    const x = Math.round(trackEl.clientWidth * ratio);
+    playedEl.setAttribute("d", wavePath(x, currentTrack?.status === "Playing" ? WAVE_AMP : 0, phase));
+    restEl.setAttribute("x1", String(x));
+    dotEl.setAttribute("cx", String(x));
+  }
+
+  /** The wave moves only while a song plays and the page is seen; else no timer. */
+  function syncWave() {
+    const want = currentTrack?.status === "Playing" && !document.hidden && trackEl.clientWidth > 0
+      && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (want && waveTimer == null) {
+      waveTimer = window.setInterval(() => {
+        if (document.hidden || currentTrack?.status !== "Playing") return syncWave();
+        phase += 0.45;
+        drawWave(ratio);
+      }, WAVE_MS);
+    } else if (!want && waveTimer != null) {
+      window.clearInterval(waveTimer);
+      waveTimer = null;
+    }
+  }
+
   function updateProgress() {
     if (!currentTrack || currentTrack.lengthMs <= 0) {
       timeEl.textContent = "0:00 / 0:00";
-      fillEl.style.transform = "scaleX(0)";
+      drawWave(0);
+      syncWave();
       return;
     }
     const pos = musicPosition(currentTrack as MusicInfo);
     const len = currentTrack.lengthMs;
     const pct = Math.max(0, Math.min(100, (pos / len) * 100));
     timeEl.textContent = `${formatTime(pos)} / ${formatTime(len)}`;
-    // transform, not width: a small element's transform costs no layout
-    fillEl.style.transform = `scaleX(${(pct / 100).toFixed(4)})`;
+    drawWave(pct / 100);
+    syncWave();
     trackEl.setAttribute("aria-valuenow", String(Math.round(pct)));
   }
 

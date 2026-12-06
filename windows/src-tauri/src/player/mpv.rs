@@ -274,6 +274,8 @@ fn launch_video_mpv(sock: &Path, wid: u64) -> io::Result<()> {
         .arg("--loop-file=inf")
         .arg("--hwdec=auto-safe")
         .arg("--panscan=1.0")
+        // black and white, like the wallpapers and the rest of the desktop
+        .arg("--saturation=-100")
         .arg("--osc=no")
         .arg("--osd-level=0")
         .arg("--input-default-bindings=no")

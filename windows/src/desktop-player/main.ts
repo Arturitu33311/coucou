@@ -16,19 +16,19 @@
 import "./desktop.css";
 import "./immersive.css";
 import "./kinetic.css";
+import "./mono.css";
 import { Bridge, onEvent } from "../core/bridge";
 import type { LyricLine, MusicInfo, MusicTrack, Settings, SysInfo } from "../core/state";
-import { averageColor, lyricIndex, musicPosition } from "../island/music";
+import { lyricIndex, musicPosition } from "../island/music";
 import { language, onLanguageChange, resolveLanguage, setLanguage, systemLanguages } from "../i18n/i18n";
 import { Clock, clockText, msToNextMinute } from "./clock";
 import { buildGauge } from "./gauge";
-import { css, hourOf, mix, sceneColors, type RGB, type SceneColors } from "./scene";
+import { css, mix, type RGB, type SceneColors } from "./scene";
 import { buildRecents, type RecentsView } from "./recents";
-import { AlbumSource, buildFlow, fetchArtistAlbums, flowArtist, type FlowView } from "./flow";
 import { buildSearch, QueryGate, type SearchView } from "./search";
 import { buildPlayerBar, type PlayerBarView } from "./bar";
 import { Feedback } from "./feedback";
-import { lyricPlace, lyricShown, lyricsPosOf, playedMatch, playerSource, progressTimerWanted, rereadWanted, SongLists, sourceLabel, videoKeyOf } from "./logic";
+import { lyricPlace, lyricShown, lyricsPosOf, playedMatch, playerSource, progressTimerWanted, REST_AFTER_MS, rereadWanted, resting, SongLists, sourceLabel, videoKeyOf } from "./logic";
 import type { PlayerItem } from "../core/player";
 import { has3d } from "./tilt";
 import { buildImmersive, type ImmersiveView } from "./immersive";
@@ -86,15 +86,13 @@ lyric.setAttribute("aria-live", "off");
 const kinetic = buildKinetic();
 
 // the slots the next panels fill, at the mockup's places
-const slots = ["dp-recents", "dp-flow", "dp-search", "dp-bar"].map((id) => div("", id));
+const slots = ["dp-recents", "dp-search", "dp-bar"].map((id) => div("", id));
 
 // The panels are built in main(), once the interface language is set.
 let recentsView: RecentsView | null = null;
-let flowView: FlowView | null = null;
 let searchView: SearchView | null = null;
 let barView: PlayerBarView | null = null;
 let immersiveView: ImmersiveView | null = null;
-const albumSource = new AlbumSource(fetchArtistAlbums);
 /** Whether the line being sung is shown (the bar's lyrics button). */
 let lyricsOn = true;
 /** Settings → desktopLyricsPos: where (or whether) the player prints its own lyrics. */
@@ -108,10 +106,8 @@ function buildPanels() {
   root.classList.toggle("flat3d", flat);
   void Bridge.log(`desktop player: cards turned ${flat ? "in 2D (no 3D compositing)" : "in 3D"}`);
   recentsView = buildRecents(slots[0], feedback, flat);
-  // the front cover's album lists its songs in the results
-  flowView = buildFlow(slots[1], albumSource, (album) => searchView?.showAlbum(album), flat);
-  searchView = buildSearch(slots[2], feedback);
-  barView = buildPlayerBar(slots[3], () => {
+  searchView = buildSearch(slots[1], feedback);
+  barView = buildPlayerBar(slots[2], () => {
     lyricsOn = !lyricsOn;
     barView?.setLyrics(lyricsOn);
     paintLyric();
@@ -133,7 +129,6 @@ function buildPanels() {
 
 function relabelPanels() {
   recentsView?.relabel();
-  flowView?.relabel();
   searchView?.relabel();
   barView?.relabel();
   immersiveView?.relabel();
@@ -164,7 +159,6 @@ let artUrl = "";
  * one of the song the glass player started (`played`), which mpv does not report.
  */
 let artSrc = "";
-let rgb: RGB | null = null;
 let lyrics: LyricLine[] | null = null;
 let musicOnline = false;
 /** The cover on screen, as a data: URL; the bar and the "now" card show it too. */
@@ -192,6 +186,7 @@ function updatePanels() {
   syncProgress();
   syncVideoPlay();
   immersiveView?.sync();
+  syncRest();
   // the play state, a seek or the cover arriving: the lists stay as they are
   if (songLists.changed(trackKey)) void refreshLists();
 }
@@ -203,7 +198,6 @@ async function refreshLists() {
   if (!listsGate.isCurrent(seq)) return;
   recents = rec;
   recentsView?.setItems(rec);
-  void flowView?.update(flowArtist(track?.artists[0] ?? null, rec));
   const t = track;
   if (!t) return;
   played = playedMatch(t.player, t.title, rec);
@@ -337,7 +331,6 @@ function applyTrack(t: MusicTrack | null) {
     artUrl = "";
     artSrc = "";
     played = null;
-    rgb = null;
     lyrics = null;
     showArt(null);
     paintScene();
@@ -369,7 +362,6 @@ function applyTrack(t: MusicTrack | null) {
 async function loadArt(key: string, url: string, fetchArt: (url: string) => Promise<string>, retried = false) {
   const current = () => trackKey === key && artSrc === url;
   if (!url) {
-    rgb = null;
     showArt(null);
     paintScene();
     updatePanels();
@@ -378,9 +370,6 @@ async function loadArt(key: string, url: string, fetchArt: (url: string) => Prom
   try {
     const data = await fetchArt(url);
     if (!current()) return;
-    const avg = await averageColor(data);
-    if (!current()) return;
-    rgb = avg;
     showArt(data);
     paintScene();
     updatePanels();
@@ -391,7 +380,6 @@ async function loadArt(key: string, url: string, fetchArt: (url: string) => Prom
       window.setTimeout(() => void loadArt(key, url, fetchArt, true), 500);
       return;
     }
-    rgb = null;
     showArt(null);
     paintScene();
     updatePanels();
@@ -452,7 +440,7 @@ function bakeArt(img: HTMLImageElement, out: HTMLCanvasElement) {
 function saturateAndBlur(d: Uint8ClampedArray, w: number, h: number) {
   for (let i = 0; i < d.length; i += 4) {
     const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-    for (let c = 0; c < 3; c++) d[i + c] = l + (d[i + c] - l) * 1.5;
+    for (let c = 0; c < 3; c++) d[i + c] = l;
   }
   const tmp = new Float32Array(w * h * 3);
   for (let pass = 0; pass < 3; pass++) {
@@ -493,11 +481,21 @@ function boxBlur(d: Uint8ClampedArray, tmp: Float32Array, w: number, h: number, 
 
 // ── Scene, edge light and clock ───────────────────────────────────────────────
 
-let colors: SceneColors = sceneColors(null, hourOf(new Date()));
+/** Black and white, like the wallpapers: the cover and the hour no longer tint the desktop. */
+const MONO: SceneColors = {
+  a: [58, 58, 58],
+  b: [28, 28, 28],
+  accent: "#f2f2f2",
+  glow: "rgba(255, 255, 255, 0.28)",
+  soft: "rgba(255, 255, 255, 0.07)",
+  clock: [232, 232, 232],
+  wash: null,
+};
+let colors: SceneColors = MONO;
 
 function paintScene() {
   const now = new Date();
-  colors = sceneColors(rgb, hourOf(now));
+  colors = MONO;
   const s = root.style;
   s.setProperty("--accent", colors.accent);
   s.setProperty("--accent-glow", colors.glow);
@@ -583,6 +581,31 @@ function paintLyric() {
   kinetic.setPlaying(t?.status === "Playing" && !document.hidden);
 }
 
+// ── Rest ──────────────────────────────────────────────────────────────────────
+
+let hasWallpaper = false;
+let movedAt = 0;
+let restTimer: number | null = null;
+
+/** Clears the desktop (mono.css `.resting`) or brings it back; wakes once when the pointer has been still. */
+function syncRest() {
+  if (restTimer != null) window.clearTimeout(restTimer);
+  restTimer = null;
+  const now = Date.now();
+  const rest = resting(hasWallpaper, track?.status, movedAt, now) && !searchView?.root.contains(document.activeElement);
+  root.classList.toggle("resting", rest);
+  if (!rest && hasWallpaper && track?.status !== "Playing" && !document.hidden) {
+    restTimer = window.setTimeout(syncRest, Math.max(500, movedAt + REST_AFTER_MS - now));
+  }
+}
+
+function setWallpaper(on: boolean) {
+  hasWallpaper = on;
+  root.classList.toggle("has-wallpaper", on);
+  document.documentElement.classList.toggle("has-wallpaper", on);
+  syncRest();
+}
+
 // ── Gauge ─────────────────────────────────────────────────────────────────────
 
 let sys: SysInfo | null = null;
@@ -633,6 +656,15 @@ async function main() {
     paintClock();
   });
   document.addEventListener("visibilitychange", wake);
+  const moved = () => {
+    const wasResting = root.classList.contains("resting");
+    movedAt = Date.now();
+    if (wasResting || restTimer == null) syncRest();
+  };
+  window.addEventListener("pointermove", moved, { passive: true });
+  window.addEventListener("keydown", moved);
+  void onEvent<boolean>("desktop-has-wallpaper", setWallpaper);
+  void Bridge.desktopHasWallpaper().then(setWallpaper);
   onLanguageChange(() => {
     gauge.set(sys);
     paintClock();

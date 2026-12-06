@@ -370,6 +370,7 @@ export const Bridge = {
     call<{ shown: boolean; lyrics: boolean }>("desktop_video", { title, artists, lengthS, positionS, playing }),
   /** The video's frame on screen becomes the desktop background; `reason` says why not ("no_video", "no_frame", "gsettings"). */
   /** The desktop player entered or left full screen (the Super key's wallpaper acts only there). */
+  desktopHasWallpaper: () => call<boolean | null>("desktop_has_wallpaper").then((v) => v === true),
   desktopImmersive: (on: boolean) => call<void>("desktop_immersive", { on }),
   desktopWallpaperFromFrame: () => call<{ ok: boolean; reason: string }>("desktop_wallpaper_from_frame"),
   desktopVideoPause: (paused: boolean) => call<void>("desktop_video_pause", { paused }),

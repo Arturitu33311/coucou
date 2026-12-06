@@ -31,6 +31,8 @@ pub struct Win {
     pub desktop_type: bool,
     /// A desktop-type window whose WM_CLASS names Hidamari (the wallpaper app we stand in for).
     pub hidamari: bool,
+    /// A wallpaper of the rotation (linux-wallpaper/rotacion.py): linux-wallpaperengine's or mpv's desktop window.
+    pub wallpaper: bool,
 }
 
 const ALL_DESKTOPS: u32 = 0xFFFF_FFFF;
@@ -49,6 +51,24 @@ pub fn foreign_desktop_above(stacking: &[Win]) -> bool {
     let Some(mine) = stacking.iter().rposition(|w| w.ours && w.desktop_type) else { return false };
     stacking[mine + 1..].iter().any(|w| w.desktop_type && !w.ours)
 }
+
+/// Whether a desktop-type window with this WM_CLASS is one of the rotation's wallpapers.
+pub fn is_wallpaper(wm_class: &str) -> bool {
+    let class = wm_class.to_ascii_lowercase();
+    class.contains("wallpaperengine") || class.split_whitespace().any(|w| w == "mpv")
+}
+
+static WALLPAPER: AtomicBool = AtomicBool::new(false);
+
+/// The page pulls this at startup, as `desktop_is_visible`.
+#[tauri::command]
+pub fn desktop_has_wallpaper() -> bool {
+    WALLPAPER.load(Ordering::Relaxed)
+}
+
+/// Emitted when a rotation wallpaper comes up or goes away: the page lets it show through and rests.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const WALLPAPER_EVENT: &str = "desktop-has-wallpaper";
 
 /// The background video's window (0 = not made yet), set by video.rs.
 static VIDEO_XID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -241,7 +261,8 @@ mod linux {
         let ours = counts_as_ours(cards(c, id, a.pid, AtomEnum::CARDINAL, 1).first() == Some(&me), id, video_xid());
         let desktop_type = types.contains(&a.t_desktop);
         let hidamari = desktop_type && !ours && wm_class(c, a, id).map_or(false, |s| is_hidamari(&s));
-        Win { id, desktop, hidden, normal, ours, desktop_type, hidamari }
+        let wallpaper = desktop_type && !ours && id != video_xid() && wm_class(c, a, id).map_or(false, |s| is_wallpaper(&s));
+        Win { id, desktop, hidden, normal, ours, desktop_type, hidamari, wallpaper }
     }
 
     /// WM_CLASS is two NUL-separated strings (instance, class); joined with a space.
@@ -280,6 +301,7 @@ mod linux {
         // raises done since nothing was above (see RAISE_TRIES)
         let mut raises: u8 = 0;
         publish(app, last);
+        publish_wallpaper(app, &first);
         loop {
             let retrying = retry_wanted(above, raises);
             let mut relevant = retrying;
@@ -308,6 +330,7 @@ mod linux {
             let live: HashSet<Window> = cards(&c, root, a.stacking, AtomEnum::WINDOW, 4096).into_iter().collect();
             watched.retain(|w| live.contains(w));
             let (now, wins) = compute(&c, &a, root, &mut watched);
+            publish_wallpaper(app, &wins);
             let now_above = foreign_desktop_above(&wins);
             let present = wins.iter().any(|w| w.hidamari);
             let mut taken = Action::None;
@@ -337,6 +360,14 @@ mod linux {
                 raises = 0;
             }
             hidamari = next_hidamari(present, hidamari, taken);
+        }
+    }
+
+    fn publish_wallpaper(app: &tauri::AppHandle, wins: &[Win]) {
+        use tauri::Emitter;
+        let present = wins.iter().any(|w| w.wallpaper);
+        if WALLPAPER.swap(present, Ordering::Relaxed) != present {
+            let _ = app.emit(WALLPAPER_EVENT, present);
         }
     }
 
@@ -392,11 +423,19 @@ mod tests {
     use super::*;
 
     fn w(id: u32, desktop: Option<u32>) -> Win {
-        Win { id, desktop, hidden: false, normal: true, ours: false, desktop_type: false, hidamari: false }
+        Win { id, desktop, hidden: false, normal: true, ours: false, desktop_type: false, hidamari: false, wallpaper: false }
     }
 
     fn desk(id: u32, ours: bool) -> Win {
-        Win { id, desktop: Some(ALL_DESKTOPS), hidden: false, normal: false, ours, desktop_type: true, hidamari: false }
+        Win { id, desktop: Some(ALL_DESKTOPS), hidden: false, normal: false, ours, desktop_type: true, hidamari: false, wallpaper: false }
+    }
+
+    #[test]
+    fn the_rotation_wallpapers_are_told_apart() {
+        assert!(is_wallpaper("linux-wallpaperengine linux-wallpaperengine "));
+        assert!(is_wallpaper("gl mpv "));
+        assert!(!is_wallpaper("coucou Coucou "));
+        assert!(!is_wallpaper("gnome-shell Gnome-shell "));
     }
 
     #[test]
