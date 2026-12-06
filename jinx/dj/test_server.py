@@ -152,6 +152,8 @@ class Ambiente(unittest.TestCase):
         r = self.pedido(now=cancion, finished=[cancion] * 99, top="basura", output="en casa de Juan")
         self.assertEqual((r["now"], len(r["finished"]), r["top"], r["output"]), ([cancion], 20, [], ""))
         self.assertEqual(r["date"], "5 de diciembre")
+        self.assertEqual((r["continuing"], self.pedido(continuing=True)["continuing"], self.pedido(continuing="si")["continuing"]),
+                         (False, True, False))
         self.assertNotIn("weather", r)
         self.dj.weather = s.Weather("x", fetch=lambda: "lluvia, 12 °C")
         self.dj.weather.refresh()
