@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -34,6 +35,7 @@ TTS_MODEL = "eleven_v4_turbo"
 CHAIN = os.environ.get("DJ_CHAIN", "gemini:gemini-3.5-flash,gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite,groq:openai/gpt-oss-120b")
 PROVIDERS = {"gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
              "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY")}
+FACTS_EXTRA_S = 6  # more time when the songs come with facts: the answer is longer
 MODEL_TIMEOUT_S = 4  # a good answer takes 1-3 s: waiting longer only keeps the listener waiting
 REST_S = 15 * 60  # a model that did not answer is not waited for again until then
 # Said on the phone the moment the button is tapped, while the block is picked. Voiced once and kept.
@@ -49,6 +51,11 @@ SAD = ("SOLO canciones tristes, de desamor o nostálgicas y de ritmo lento o med
 NIGHT_STYLE = "de noche: " + SAD
 DRIVE_STYLE = "va manejando: " + SAD
 OUTPUTS = ("speaker", "wired", "bluetooth", "car")
+SONG_MINUTES = 3.6  # what one song lasts, on average, to size a block to a trip
+MAX_FACT = 140
+# what a model invents most, and nobody can check on a phone: records, charts, counts. Such a fact is left out.
+RISKY_FACT = re.compile(r"#\s?\d|r[eé]cord|millon|billion|primer[ao]?\b|n[uú]mero\s+\d|top\s?\d|\bmás (?:escuchad|vendid)|masiv|hist[oó]ric", re.I)
+MIN_FACT_GAP = 2  # songs without a fact between two that have one
 DOING = ("class", "code")
 # WMO weather codes, as Open-Meteo gives them
 SKIES = {0: "despejado", 1: "casi despejado", 2: "parcialmente nublado", 3: "nublado", 45: "niebla", 48: "niebla",
@@ -64,7 +71,7 @@ PERSONA = """Eres Jinx haciendo de DJ en la app de música de Alan. Hablas espa�
 sin groserías y sin sonar a locutor de radio. Eliges la siguiente tanda según sus gustos, la hora y lo que hace.
 Reglas:
 - Devuelve SOLO JSON: {"intro": "...", "tracks": [{"title": "...", "artist": "..."}]}.
-- 8 canciones reales que existan en YouTube Music, con su título y artista exactos. Mezcla cosas de sus gustos con
+- "count" canciones (8 si no viene) reales que existan en YouTube Music, con su título y artista exactos. Mezcla cosas de sus gustos con
   descubrimientos cercanos. No repitas "recent" ni pongas nada de "skipped" ni de esos mismos artistas saltados.
 - Si hay "request", manda sobre todo lo demás. Si nombra una canción concreta (aunque venga con faltas de ortografía,
   en voz alta o con "pon…" delante: "pon the one thet got away"), la PRIMERA pista es exactamente esa canción, con su título
@@ -77,6 +84,15 @@ Reglas:
   ambiente por el juego. Las canciones que "style" menciona son ejemplos del ambiente, no una lista fija.
 - "now" suena en este momento y "finished" son las que acaba de escuchar completas: sigue ese hilo sin repetirlas.
   "top" son sus canciones más escuchadas: úsalas como brújula.
+- "learned" es lo que se aprendió de lo que él hace: "likes" son artistas que suele escuchar completos, "dislikes" los que
+  salta casi siempre. Inclínate a los primeros y evita los segundos (salvo que "request" pida a uno).
+- "trip_minutes" es lo que le queda de camino: las "count" canciones duran más o menos eso (una canción dura ~3.6 min) y
+  la ÚLTIMA cierra el trayecto (la más nostálgica o tranquila, para llegar).
+- "facts" en true: agrega a ALGUNAS canciones una clave "fact" con un dato real, corto y verificable de la canción o del
+  artista (máximo 130 caracteres, en español, como lo diría un DJ, sin inventar). Nunca en la primera ni en la última;
+  deja de 2 a 4 canciones sin dato entre uno y otro (varía la distancia). Solo datos que sepas con certeza y que digan algo
+  concreto: el año, el disco, con quién colaboró, de qué trata, quién la escribió. PROHIBIDO: récords, puestos en listas,
+  cifras de reproducciones o ventas, "primera en…", "éxito masivo" y cualquier elogio vago. Si no estás seguro, no lo pongas.
 - "output" dice dónde suena (bocina, audífonos con cable, bluetooth o auto).
 - "date" y "weather" son un toque ligero: pueden asomar en la intro o en alguna canción que encaje, sin volverlo tema.
 - activity: class = en clase, tranquilo y sin sobresaltos; study y code = para concentrarse; game = con energía.
@@ -111,6 +127,24 @@ def _songs(value, limit: int) -> list[dict]:
     return out
 
 
+def trip_minutes(value) -> int:
+    """Minutes still to drive (5 to 180), or 0 when there is no trip."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 5 <= value <= 180 else 0
+
+
+def learned_of(value) -> dict:
+    value = value if isinstance(value, dict) else {}
+    names = lambda key: [a for a in (_text(x, 80) for x in (value.get(key) if isinstance(value.get(key), list) else [])[:15]) if a]  # noqa: E731
+    return {"likes": names("likes"), "dislikes": names("dislikes")}
+
+
+def song_count(req: dict) -> int:
+    """How many songs to ask for: 8 usually; a trip asks for as many as fill it."""
+    if req.get("trip_minutes"):
+        return max(3, min(12, round(req["trip_minutes"] / SONG_MINUTES)))
+    return 8
+
+
 def clean_request(body) -> dict:
     """Only the contract's fields, each one bounded. Anything else a client sends never reaches the model."""
     if not isinstance(body, dict):
@@ -128,7 +162,8 @@ def clean_request(body) -> dict:
             "recent": _songs(body.get("recent"), MAX_RECENT), "skipped": _songs(body.get("skipped"), 40),
             "now": _songs([body.get("now")], 1), "finished": _songs(body.get("finished"), 20),
             "top": _songs(body.get("top"), 30), "output": body.get("output") if body.get("output") in OUTPUTS else "",
-            "continuing": body.get("continuing") is True}
+            "continuing": body.get("continuing") is True, "facts": body.get("facts") is True,
+            "trip_minutes": trip_minutes(body.get("trip_minutes")), "learned": learned_of(body.get("learned"))}
 
 
 def weather_words(answer: bytes) -> str:
@@ -172,14 +207,28 @@ def parse_model(raw: str, req: dict) -> tuple[str, list[dict]]:
     if not isinstance(data, dict):
         raise ValueError("the model did not answer with an object")
     seen = {_key(s["title"], s["artist"]) for s in req["recent"] + req["skipped"]}
+    said = {}
+    for item in data.get("tracks") if isinstance(data.get("tracks"), list) else []:
+        if isinstance(item, dict) and _text(item.get("fact"), MAX_FACT + 1):
+            fact = _text(item.get("fact"), MAX_FACT)
+            if not RISKY_FACT.search(fact):
+                said[_key(_text(item.get("title"), 120), _text(item.get("artist"), 120))] = fact
     tracks = []
     for song in _songs(data.get("tracks"), 12):
         key = _key(song["title"], song["artist"])
         if key not in seen:
             seen.add(key)
-            tracks.append(song)
+            tracks.append({**song, **({"fact": said[key]} if key in said else {})})
     if not tracks:
         raise ValueError("the model gave no usable tracks")
+    # facts are a seasoning: none on the first or the last song, and never two close together
+    last_fact = -MIN_FACT_GAP - 1
+    for i, track in enumerate(tracks):
+        keep = req.get("facts") and "fact" in track and 0 < i < len(tracks) - 1 and i - last_fact > MIN_FACT_GAP
+        if keep:
+            last_fact = i
+        else:
+            track.pop("fact", None)
     return _text(data.get("intro"), MAX_INTRO), tracks
 
 
@@ -278,11 +327,20 @@ class Dj:
 
     def block(self, body) -> dict:
         req = {**self.known_taste(self.in_context(clean_request(body))), **self.ambient()}
+        req["count"] = song_count(req)
         intro, tracks = self.pick(req)
         digest = self.speak(intro)
+        with ThreadPoolExecutor(max_workers=4) as pool:  # each fact is voiced at once: they do not wait for each other
+            facts = list(pool.map(lambda t: self.speak("[calm] " + t["fact"]) if t.get("fact") else None, tracks))
         self._remember(req, tracks)
+        out = []
+        for track, fact_digest in zip(tracks, facts):
+            item = {"title": track["title"], "artist": track["artist"]}
+            if track.get("fact") and fact_digest:  # a fact whose voice failed or was over the day's cap is left out
+                item.update({"fact_text": track["fact"], "fact_audio": "/audio/" + fact_digest})
+            out.append(item)
         return {"intro_text": re.sub(r"\[[a-z ,'-]{1,40}\]\s*", "", intro),
-                "audio_url": "/audio/" + digest if digest else None, "tracks": tracks}
+                "audio_url": "/audio/" + digest if digest else None, "tracks": out}
 
     def _remember(self, req: dict, tracks: list[dict]) -> None:
         """Last taste summary and what was played, skipped and asked, for the desktop later."""
@@ -384,7 +442,8 @@ def chat(base: str, key: str, model: str, timeout: int = MODEL_TIMEOUT_S):
             "model": model, "max_tokens": 2000, "temperature": 0.9, "reasoning_effort": "low",
             "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": PERSONA},
-                         {"role": "user", "content": json.dumps(req, ensure_ascii=False)}]}, timeout)
+                         {"role": "user", "content": json.dumps(req, ensure_ascii=False)}]},
+                      timeout + FACTS_EXTRA_S if req.get("facts") else timeout)  # facts make the answer longer
         return json.loads(answer)["choices"][0]["message"]["content"]
     return ask
 

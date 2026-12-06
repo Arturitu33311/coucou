@@ -172,6 +172,62 @@ class Ambiente(unittest.TestCase):
                 self.dj.set_context(malo)
 
 
+def canciones(n, datos=()):
+    return [{"title": "T%d" % i, "artist": "A%d" % i, **({"fact": "dato %d" % i} if i in datos else {})} for i in range(n)]
+
+
+class Camino(unittest.TestCase):
+    def test_un_trayecto_pide_las_canciones_que_lo_llenan(self):
+        c = lambda m: s.song_count(s.clean_request({**PEDIDO, "trip_minutes": m}))  # noqa: E731
+        self.assertEqual(c(30), 8)
+        self.assertEqual(c(60), 12, "con tope")
+        self.assertEqual(c(5), 3, "con piso")
+        self.assertEqual(s.song_count(s.clean_request(PEDIDO)), 8)
+        for malo in (0, 3, 999, "30", True, None, 30.5):
+            self.assertEqual(s.clean_request({**PEDIDO, "trip_minutes": malo})["trip_minutes"], 0, malo)
+
+    def test_lo_aprendido_llega_acotado(self):
+        p = s.clean_request({**PEDIDO, "learned": {"likes": ["A"] * 40, "dislikes": ["B", 5, "", "C" * 200]}})
+        self.assertEqual(len(p["learned"]["likes"]), 15)
+        self.assertEqual(p["learned"]["dislikes"], ["B", "C" * 80])
+        self.assertEqual(s.clean_request({**PEDIDO, "learned": "x"})["learned"], {"likes": [], "dislikes": []})
+
+    def test_los_datos_van_salteados_ni_primera_ni_ultima(self):
+        req = s.clean_request({**PEDIDO, "facts": True, "recent": [], "skipped": []})
+        _, tracks = s.parse_model(respuesta(canciones(8, datos={0, 1, 2, 4, 5, 7})), req)
+        con = [i for i, t in enumerate(tracks) if "fact" in t]
+        self.assertEqual(con, [1, 4], "la primera y la ultima no, y con dos canciones de por medio")
+        sin = s.clean_request({**PEDIDO, "recent": [], "skipped": []})
+        _, tracks = s.parse_model(respuesta(canciones(8, datos={2, 5})), sin)
+        self.assertFalse(any("fact" in t for t in tracks), "sin pedirlos no hay datos")
+
+    def test_se_descartan_los_datos_de_records_y_cifras(self):
+        req = s.clean_request({**PEDIDO, "facts": True, "recent": [], "skipped": []})
+        pistas = canciones(9)
+        pistas[1]["fact"] = "Fue la primera canción regional en llegar al #1 global."
+        pistas[4]["fact"] = "Salió en 2023 en el disco Pa Las Baby's Y Los Beby's."
+        pistas[7]["fact"] = "Un éxito masivo en redes."
+        _, tracks = s.parse_model(respuesta(pistas), req)
+        self.assertEqual([i for i, t in enumerate(tracks) if "fact" in t], [4])
+
+    def test_el_dato_sale_con_su_voz_y_sin_voz_se_omite(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        dichas = []
+        def tts(t):
+            dichas.append(t)
+            return b"mp3"
+        dj = s.Dj(Path(d.name), lambda p: respuesta(canciones(6, datos={2})), tts, daily_cap=6000, today=lambda: "2026-12-05")
+        bloque = dj.block({**PEDIDO, "facts": True, "recent": [], "skipped": []})
+        self.assertEqual(len(bloque["tracks"]), 6)
+        con = [t for t in bloque["tracks"] if "fact_text" in t]
+        self.assertEqual([t["title"] for t in con], ["T2"])
+        self.assertTrue(con[0]["fact_audio"].startswith("/audio/"))
+        self.assertIn("[calm] dato 2", dichas)
+        corto = s.Dj(Path(d.name) / "b", lambda p: respuesta(canciones(6, datos={2})), tts, daily_cap=5, today=lambda: "2026-12-05")
+        self.assertFalse(any("fact_text" in t for t in corto.block({**PEDIDO, "facts": True, "recent": [], "skipped": []})["tracks"]))
+
+
 class Voz(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
