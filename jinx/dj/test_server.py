@@ -75,6 +75,25 @@ class Cadena(unittest.TestCase):
         self.assertEqual(nombres, ["a", "d"])
         self.assertNotIn("claude", s.CHAIN)
 
+    def test_el_que_no_contesto_descansa_y_el_que_contesto_mal_no(self):
+        usados = []
+        def mudo(p):
+            usados.append("mudo")
+            raise TimeoutError("lento")
+        def raro(p):
+            usados.append("raro")
+            return "pensando"
+        def bueno(p):
+            usados.append("bueno")
+            return respuesta([{"title": "A", "artist": "B"}])
+        dj = self.dj(mudo, raro, bueno)
+        dj.block(PEDIDO)
+        dj.block(PEDIDO)
+        self.assertEqual(usados, ["mudo", "raro", "bueno", "raro", "bueno"])
+        dj.resting["m0"] = 0
+        dj.block(PEDIDO)
+        self.assertEqual(usados[-3:], ["mudo", "raro", "bueno"])
+
     def test_si_todos_fallan_es_error(self):
         with self.assertRaises(ValueError):
             self.dj(lambda p: "x", lambda p: "y").block(PEDIDO)

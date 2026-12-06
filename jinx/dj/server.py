@@ -33,7 +33,11 @@ TTS_MODEL = "eleven_v4_turbo"
 CHAIN = os.environ.get("DJ_CHAIN", "gemini:gemini-3.5-flash,gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite,groq:openai/gpt-oss-120b")
 PROVIDERS = {"gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
              "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY")}
-MODEL_TIMEOUT_S = 8
+MODEL_TIMEOUT_S = 4  # a good answer takes 1-3 s: waiting longer only keeps the listener waiting
+REST_S = 15 * 60  # a model that did not answer is not waited for again until then
+# Said on the phone the moment the button is tapped, while the block is picked. Voiced once and kept.
+FILLERS = ("[warmly] Va, déjame armarte algo bueno.", "[playful] Dame un segundito, ya te escojo.",
+           "[excited] Órale, ahí te va una tanda.")
 DAILY_CAP = int(os.environ.get("DJ_DAILY_CHARS", "6000"))
 SECRETS_BIN = "/home/alan/.hermes/hermes-agent/venv/bin/hermes-secrets"
 ACTIVITIES = ("class", "study", "code", "game", "free")
@@ -124,6 +128,7 @@ class Dj:
         self.state, self.tts, self.cap, self.today = Path(state), tts, daily_cap, today
         self.askers = ask if isinstance(ask, list) else [("model", ask)]  # [(name, function)], tried in order
         self.context, self.context_until = {}, 0.0  # the game open on the PC
+        self.resting = {}  # model -> when to try it again
         (self.state / "audio").mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.Lock()
 
@@ -159,13 +164,16 @@ class Dj:
         return digest
 
     def pick(self, req: dict) -> tuple[str, list[dict]]:
-        for name, ask in self.askers:
+        awake = [a for a in self.askers if time.monotonic() >= self.resting.get(a[0], 0)]
+        for name, ask in awake or self.askers:
             started = time.monotonic()
             try:
                 picked = parse_model(ask(req) or "", req)
                 print("dj: picked by %s in %.1f s" % (name, time.monotonic() - started), file=sys.stderr, flush=True)
                 return picked
             except Exception as e:  # noqa: BLE001
+                if isinstance(e, OSError):  # no answer or refused; a bad answer is worth asking again
+                    self.resting[name] = time.monotonic() + REST_S
                 print("dj: %s failed after %.1f s: %s" % (name, time.monotonic() - started, str(e)[:100]),
                       file=sys.stderr, flush=True)
         raise ValueError("no model could pick")
@@ -223,10 +231,15 @@ def make_server(address, dj: Dj, token: str) -> ThreadingHTTPServer:
         def do_GET(self):
             if not self.allowed():
                 return self.error(401, "token")
-            m = re.fullmatch(r"/audio/([0-9a-f]{64})", self.path)
-            if not m or not dj.audio_path(m.group(1)).exists():
+            filler = re.fullmatch(r"/filler/(\d)", self.path)
+            if filler and int(filler.group(1)) < len(FILLERS):
+                digest = dj.speak(FILLERS[int(filler.group(1))])
+            else:
+                m = re.fullmatch(r"/audio/([0-9a-f]{64})", self.path)
+                digest = m.group(1) if m else None
+            if not digest or not dj.audio_path(digest).exists():
                 return self.error(404, "not found")
-            self.reply(200, dj.audio_path(m.group(1)).read_bytes(), "audio/mpeg")
+            self.reply(200, dj.audio_path(digest).read_bytes(), "audio/mpeg")
 
         def do_POST(self):
             if not self.allowed():
