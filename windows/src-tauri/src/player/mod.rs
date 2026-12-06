@@ -402,6 +402,8 @@ async fn play_item(item: Item) -> Result<PlayResult, PlayerError> {
     if item.source == Source::Spotify && item.id == DJ_URI {
         return start_dj().await; // replayed from the recents: keep the DJ's app fallback
     }
+    #[cfg(target_os = "linux")]
+    crate::phonenow::pause_phone();
     // Every play counts, so a queue still being built for an older YT Music song is dropped.
     let seq = PLAY_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let fallback_used = match item.source {

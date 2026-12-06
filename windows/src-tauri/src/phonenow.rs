@@ -256,20 +256,76 @@ fn track() -> Option<Now> {
     Some(n)
 }
 
+/// One of KDE Connect's mirrors of the phone: it makes one per media app there (Mochy, Spotify, a browser…).
+struct Mirror {
+    name: String,
+    identity: String,
+    status: String,
+    title: String,
+}
+
+/// The mirror a "play", "next" or seek is meant for: the one with the song this computer shows as the phone's, then
+/// the one that is playing, then Mochy. Sending it to all of them started two apps at once, and Android's audio
+/// focus then had each pause the other.
+fn pick_mirror(mirrors: &[Mirror], shown: &str) -> Option<usize> {
+    let score = |m: &Mirror| {
+        let same = !shown.is_empty() && m.title.eq_ignore_ascii_case(shown);
+        4 * u8::from(same) + 2 * u8::from(m.status == "Playing") + u8::from(m.identity.to_ascii_lowercase().contains("mochy"))
+    };
+    (0..mirrors.len()).max_by_key(|&i| score(&mirrors[i]))
+}
+
+/// Pausing is harmless to repeat, so it goes to every app on the phone; everything else goes to one.
+fn goes_to_all(method: &str) -> bool {
+    matches!(method, "Pause" | "Stop")
+}
+
+fn mirrors(conn: &Connection) -> Vec<Mirror> {
+    let Ok(proxy) = zbus::blocking::fdo::DBusProxy::new(conn) else { return Vec::new() };
+    let Ok(names) = proxy.list_names() else { return Vec::new() };
+    names
+        .into_iter()
+        .map(|n| n.to_string())
+        .filter(|n| n.starts_with("org.mpris.MediaPlayer2.") && crate::audiolink_players::is_kdeconnect(n))
+        .map(|name| {
+            let get = |iface: &str, prop: &str| {
+                zbus::blocking::Proxy::new(conn, name.as_str(), PATH, iface).ok().and_then(|p| p.get_property::<String>(prop).ok())
+            };
+            let identity = get("org.mpris.MediaPlayer2", "Identity").unwrap_or_default();
+            let status = get("org.mpris.MediaPlayer2.Player", "PlaybackStatus").unwrap_or_default();
+            let title = zbus::blocking::Proxy::new(conn, name.as_str(), PATH, "org.mpris.MediaPlayer2.Player")
+                .ok()
+                .and_then(|p| p.get_property::<HashMap<String, OwnedValue>>("Metadata").ok())
+                .and_then(|mut m| m.remove("xesam:title"))
+                .and_then(|v| String::try_from(v).ok())
+                .unwrap_or_default();
+            Mirror { name, identity, status, title }
+        })
+        .collect()
+}
+
 /// Sends a MPRIS call to the KDE Connect mirror of the phone's player, if there is one.
 fn forward(method: &'static str, offset_us: Option<i64>) {
     std::thread::spawn(move || {
         let Ok(conn) = Connection::session() else { return };
-        let Ok(proxy) = zbus::blocking::fdo::DBusProxy::new(&conn) else { return };
-        let Ok(names) = proxy.list_names() else { return };
-        for n in names.into_iter().map(|n| n.to_string()).filter(|n| n.starts_with("org.mpris.MediaPlayer2.") && crate::audiolink_players::is_kdeconnect(n)) {
-            let Ok(p) = zbus::blocking::Proxy::new(&conn, n.as_str(), PATH, "org.mpris.MediaPlayer2.Player") else { continue };
+        let mut found = mirrors(&conn);
+        if !goes_to_all(method) {
+            let shown = track().map(|n| n.title).unwrap_or_default();
+            found = pick_mirror(&found, &shown).map(|i| found.swap_remove(i)).into_iter().collect();
+        }
+        for m in found {
+            let Ok(p) = zbus::blocking::Proxy::new(&conn, m.name.as_str(), PATH, "org.mpris.MediaPlayer2.Player") else { continue };
             let _ = match offset_us {
                 Some(o) => p.call_method(method, &(o,)).map(|_| ()),
                 None => p.call_method(method, &()).map(|_| ()),
             };
         }
     });
+}
+
+/// This computer is about to play something that was picked here: the phone stops, so only one of them sounds.
+pub fn pause_phone() {
+    forward("Pause", None);
 }
 
 struct Root;
@@ -405,6 +461,24 @@ fn metadata_of(n: &Now) -> HashMap<String, OwnedValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_goes_to_one_app_on_the_phone_and_pause_to_all() {
+        let m = |identity: &str, status: &str, title: &str| Mirror {
+            name: identity.into(),
+            identity: identity.into(),
+            status: status.into(),
+            title: title.into(),
+        };
+        let both = [m("Spotify - S22", "Paused", "Dakiti"), m("Mochy Jinx - S22", "Paused", "Coqueta")];
+        assert_eq!(pick_mirror(&both, "coqueta"), Some(1), "the shown song's app");
+        assert_eq!(pick_mirror(&both, "DAKITI"), Some(0));
+        assert_eq!(pick_mirror(&both, ""), Some(1), "nothing to go by: Mochy");
+        let playing = [m("Spotify - S22", "Playing", "x"), m("Mochy Jinx - S22", "Paused", "y")];
+        assert_eq!(pick_mirror(&playing, "z"), Some(0));
+        assert_eq!(pick_mirror(&[], "x"), None);
+        assert!(goes_to_all("Pause") && !goes_to_all("PlayPause") && !goes_to_all("Next"));
+    }
 
     #[test]
     fn the_position_runs_only_while_playing_and_stops_at_the_end() {
