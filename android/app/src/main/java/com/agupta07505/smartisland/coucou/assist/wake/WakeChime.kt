@@ -16,7 +16,7 @@ import kotlin.math.sin
 
 /**
  * The sound that says "I heard you" without looking at the phone: two short rising notes, soft, at the notification
- * volume (silent when the phone is silent). Generated here, nothing to ship. It plays before Jinx opens, so the
+ * media volume, so it is heard even with the phone on vibrate (the system and notification volumes are muted there). Generated here, nothing to ship. It plays before Jinx opens, so the
  * microphone that follows does not catch it.
  */
 object WakeChime {
@@ -47,7 +47,7 @@ object WakeChime {
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build(),
                 )
