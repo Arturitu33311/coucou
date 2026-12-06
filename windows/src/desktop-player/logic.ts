@@ -86,6 +86,11 @@ export function lyricShown(text: string, enabled: boolean, videoHasLyrics = fals
   return true;
 }
 
+/** No line over a rotation wallpaper with nothing playing: the line a paused song stopped on would stay there. */
+export function lyricOverWallpaper(hasWallpaper: boolean, status: string | undefined): boolean {
+  return hasWallpaper && status !== "Playing";
+}
+
 /** Where the line sits: "top" / "bottom" when forced; in a window over a video that carries its own lyrics it
  *  drops to the bottom edge (out of the way of the burned-in ones); otherwise the page's own place (""). */
 export function lyricPlace(pos: LyricsPos, immersive: boolean, videoHasLyrics: boolean): "" | "top" | "bottom" {

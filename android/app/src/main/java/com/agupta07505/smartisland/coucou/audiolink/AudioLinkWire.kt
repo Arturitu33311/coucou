@@ -41,6 +41,9 @@ data class NowPlaying(
     val status: String,
     val positionMs: Long,
     val lengthMs: Long,
+    /** The song queued after this one, when the player publishes its queue; "" when it does not. */
+    val nextTitle: String = "",
+    val nextArtist: String = "",
 )
 
 /**
@@ -86,9 +89,17 @@ object NowWire {
         append('"')
     }
 
-    fun nowLine(n: NowPlaying): String =
-        """{"op":"now","title":${quoted(clean(n.title))},"artist":${quoted(clean(n.artist))},"album":${quoted(clean(n.album))},""" +
+    /** The laptop drops a longer `now` line (its MAX_NOW_LINE). */
+    private const val MAX_NOW_LINE = 1536
+
+    fun nowLine(n: NowPlaying): String {
+        val line = """{"op":"now","title":${quoted(clean(n.title))},"artist":${quoted(clean(n.artist))},"album":${quoted(clean(n.album))},""" +
             """"status":"${n.status}","pos":${n.positionMs.coerceAtLeast(0)},"len":${n.lengthMs.coerceAtLeast(0)}}"""
+        if (n.nextTitle.isEmpty()) return line
+        // only a help for the laptop to get that song's video early: left out when it would not fit
+        val more = line.dropLast(1) + ""","next":${quoted(clean(n.nextTitle))},"nextArtist":${quoted(clean(n.nextArtist))}}"""
+        return if (more.toByteArray(Charsets.UTF_8).size <= MAX_NOW_LINE) more else line
+    }
 
     /** The cover, or no cover at all when `image` is empty. `hash` is letters and digits only. */
     fun artLine(hash: String, image: ByteArray): String {

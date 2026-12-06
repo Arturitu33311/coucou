@@ -147,11 +147,14 @@ pub async fn play_video(url: &str, wid: u64, start_s: f64) -> Result<(), String>
         connect_or_launch(&sock, move || launch_video_mpv(&s2, wid)).await?
     };
     let opts = format!("start={:.2}", start_s.max(0.0));
-    send(stream, &["loadfile", url, "replace", &opts], Some(VIDEO_SETTLE)).await
+    let shown = send(stream, &["loadfile", url, "replace", &opts], Some(VIDEO_SETTLE)).await;
+    super::awake::set(shown.is_ok());
+    shown
 }
 
 /// Pauses or resumes the video (the song paused, the desktop covered). Nothing when no video mpv runs.
 pub async fn video_pause(paused: bool) {
+    super::awake::set(!paused);
     if let Ok(s) = UnixStream::connect(video_socket_path()).await {
         let _ = send(s, &["set_property", "pause", if paused { "yes" } else { "no" }], None).await;
     }
@@ -159,6 +162,7 @@ pub async fn video_pause(paused: bool) {
 
 /// Stops the video (no song, or none found): the mpv stays, idle.
 pub async fn video_stop() {
+    super::awake::set(false);
     if let Ok(s) = UnixStream::connect(video_socket_path()).await {
         let _ = send(s, &["stop"], None).await;
     }
@@ -282,6 +286,9 @@ fn launch_video_mpv(sock: &Path, wid: u64) -> io::Result<()> {
         .arg("--input-vo-keyboard=no")
         .arg("--input-cursor=no")
         .arg("--cursor-autohide=no")
+        // mpv keeps the screen on by faking activity every 10 s, which also made this computer look in use (and
+        // take Mochi from the phone). The screen is kept on by `awake::set` instead.
+        .arg("--stop-screensaver=no")
         // mpv 0.37 takes the colour itself (newer ones split it into --background=color + --background-color)
         .arg("--background=#000000")
         .arg(format!("--input-ipc-server={}", sock.display()));
@@ -376,6 +383,8 @@ fn launch_mpv(sock: &Path) -> io::Result<()> {
     cmd.arg("--no-video")
         .arg("--idle=yes")
         .arg(format!("--input-ipc-server={}", sock.display()))
+        // the next song's sound is opened before this one ends
+        .arg("--prefetch-playlist=yes")
         .arg("--ytdl-format=bestaudio");
     if let Some(opt) = ytdl_opt(home.as_deref()) {
         cmd.arg(opt);

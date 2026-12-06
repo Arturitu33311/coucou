@@ -16,6 +16,7 @@ pub mod spotify_auth;
 pub mod spotify_device;
 #[cfg(target_os = "linux")]
 pub mod videod;
+mod awake;
 pub mod ytmusic;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,6 +321,12 @@ fn queue_after(seq: u64, first: String, rest: Option<Vec<Item>>) {
             }
             if let Some(item) = usize::try_from(pos).ok().and_then(|p| p.checked_sub(1)).and_then(|i| next.get(i)) {
                 remember(item.clone());
+            }
+            // the one after the one playing: its video is looked up now, if there is a screen to show it on
+            let upcoming = usize::try_from(pos).ok().and_then(|p| next.get(p));
+            if let Some(item) = upcoming.filter(|_| crate::desktop_player::window::is_shown()) {
+                let item = item.clone();
+                tauri::async_runtime::spawn(async move { videod::ahead(&item.id, &item.title, &item.subtitle).await });
             }
             true
         })

@@ -7,7 +7,7 @@ import { installFakeDom } from "./fakedom.mjs";
 installFakeDom();
 
 const { Immersive, IDLE_MS } = await import("../src/desktop-player/immersive.ts");
-const { planWords } = await import("../src/desktop-player/kinetic.ts");
+const { planWords, planLetters } = await import("../src/desktop-player/kinetic.ts");
 
 function setup() {
   let now = 1_000;
@@ -69,6 +69,21 @@ test("planWords: every word enters early, and they light up across the line", ()
   assert.ok(p.at(-1).enterMs <= 4000 * 0.35, "all in within the first third");
   assert.ok(p.at(-1).litMs < 4000 && p.at(-1).litMs > 2000, "the last lights up late in the line");
   for (let i = 1; i < p.length; i++) assert.ok(p[i].litMs > p[i - 1].litMs);
+  // the light goes from one word straight into the next, and a longer word keeps it longer
+  for (let i = 1; i < p.length; i++) assert.ok(Math.abs(p[i].litMs - (p[i - 1].litMs + p[i - 1].durMs)) <= 1);
+  const two = planWords("yo enamorado", 4000);
+  assert.ok(two[1].durMs > two[0].durMs * 2);
+  // the wave runs letter by letter: each starts a little before it is sung and after the one before it
+  const l = planLetters({ text: "amor", enterMs: 0, litMs: 1000, durMs: 800 });
+  assert.deepEqual(l.map((x) => [x.text, x.startMs, x.durMs]), [["a", 400, 1400], ["m", 600, 1400], ["o", 800, 1400], ["r", 1000, 1400]]);
   assert.deepEqual(planWords("   ", 3000), []);
   assert.ok(planWords("a b", 60_000).at(-1).litMs <= 12_000, "a long instrumental gap does not stretch it");
+});
+
+test("no lyric left over a wallpaper once nothing plays", async () => {
+  const { lyricOverWallpaper } = await import("../src/desktop-player/logic.ts");
+  assert.deepEqual(
+    [lyricOverWallpaper(true, "Paused"), lyricOverWallpaper(true, undefined), lyricOverWallpaper(true, "Playing"), lyricOverWallpaper(false, "Paused")],
+    [true, true, false, false],
+  );
 });

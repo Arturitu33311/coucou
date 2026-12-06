@@ -75,6 +75,7 @@ html.has-wallpaper #dp .dp-halo { opacity: 0; }
 #dp:not(.immersive) .dp-kinetic.on { opacity: 1; }
 #dp:not(.immersive)[data-lyr="top"] .dp-kinetic { top: 40px; }
 #dp:not(.immersive) .k-stage { min-height: 52px; }
+#dp:not(.immersive) .k-prev { display: none; }
 #dp:not(.immersive) .k-line { font-size: 34px; font-weight: 700; }
 #dp:not(.immersive) .k-next { margin-top: 6px; font-size: 17px; }
 
@@ -97,3 +98,24 @@ html.has-wallpaper #dp .dp-halo { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
   #dp-recents, #dp-search, #dp-bar, .dp-time, .dp-gauge { transition: none; }
 }
+
+/* ── No video: the cover, sharp, in the middle (a video or a rotation wallpaper takes its place) ── */
+.dp-cover {
+  position: absolute;
+  left: 740px;
+  top: 220px;
+  width: 440px;
+  height: 440px;
+  object-fit: cover;
+  border-radius: 6px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
+  filter: grayscale(1) contrast(1.08);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s ease;
+}
+#dp.has-art .dp-cover { opacity: 1; }
+html.has-video #dp .dp-cover, html.has-wallpaper #dp .dp-cover { opacity: 0; }
+/* full screen: the cover goes up and the lyrics under it */
+#dp.immersive .dp-cover { top: 90px; }
+html:not(.has-video):not(.has-wallpaper) #dp.immersive.has-art .dp-kinetic { justify-content: flex-end; padding-bottom: 40px; }

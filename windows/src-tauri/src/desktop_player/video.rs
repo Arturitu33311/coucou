@@ -314,6 +314,8 @@ mod imp {
                 return;
             }
             ACTIVE.store(false, Ordering::SeqCst);
+            // nothing to look at: the screen may sleep (play_video asks again when the stream is back)
+            mpv::video_pause(true).await;
             show_window(&app, false);
             let _ = app.emit(GONE_EVENT, ());
             // a dropped stream: resolve it again and carry on where the song is (the scene meanwhile)

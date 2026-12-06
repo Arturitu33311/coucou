@@ -189,10 +189,30 @@ fn clear_art_files(dir: &std::path::Path, keep: Option<&str>) {
     }
 }
 
+/// The video of the phone's next song is looked up before it starts, while there is a screen to show it on. Once
+/// per song: the phone repeats itself with every change of position.
+fn warm(title: &str, artist: &str) {
+    static LAST_WARMED: Mutex<String> = Mutex::new(String::new());
+    if title.is_empty() || !crate::desktop_player::window::is_shown() {
+        return;
+    }
+    let key = format!("{title}\n{artist}");
+    {
+        let mut last = LAST_WARMED.lock().unwrap();
+        if *last == key {
+            return;
+        }
+        *last = key;
+    }
+    let (title, artist) = (title.to_string(), artist.to_string());
+    tauri::async_runtime::spawn(async move { crate::player::videod::ahead("", &title, &artist).await });
+}
+
 /// What the phone said. Called for the current connection only.
 pub fn apply(msg: &PhoneMsg) {
     match msg {
-        PhoneMsg::Now { title, artist, album, status, pos_ms, len_ms } => {
+        PhoneMsg::Now { title, artist, album, status, pos_ms, len_ms, next, next_artist } => {
+            warm(next, next_artist);
             {
                 let mut now = NOW.lock().unwrap();
                 *now = Some(Now {

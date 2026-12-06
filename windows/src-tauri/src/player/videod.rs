@@ -176,6 +176,18 @@ pub async fn find(title: &str, artists: &[String], length_s: f64, fresh: bool) -
     Ok(video)
 }
 
+/// Finds the video of the song that comes next and resolves its stream, so it shows as soon as it starts.
+pub async fn ahead(video_id: &str, title: &str, artists: &str) {
+    if let Err(e) = ask(|id| ahead_line(id, video_id, title, artists)).await {
+        crate::log::line(format!("desktop video: {title}: not warmed: {e}"));
+    }
+}
+
+pub fn ahead_line(id: u64, video_id: &str, title: &str, artists: &str) -> String {
+    let artists: Vec<&str> = [artists].into_iter().filter(|a| !a.is_empty()).collect();
+    format!("{}\n", serde_json::json!({ "id": id, "op": "ahead", "video": video_id, "title": title, "artists": artists }))
+}
+
 /// Whether the video draws the song's lyrics on its picture (read off a few frames); false when it cannot be told.
 pub async fn burned(title: &str, artists: &[String], offset_s: f64, video_id: &str) -> Result<bool, String> {
     let answer = ask(|id| burned_line(id, title, artists, offset_s, video_id)).await?;
@@ -230,6 +242,14 @@ mod tests {
         assert_eq!(parse_answer("not json"), None);
         let (_, a) = parse_answer(r#"{"id": 8, "offset": 2.74}"#).unwrap();
         assert_eq!(a.unwrap()["offset"].as_f64(), Some(2.74));
+    }
+
+    #[test]
+    fn the_next_song_is_asked_for_by_name_in_one_line() {
+        let line = ahead_line(9, "abc", "T\nx", "A, B");
+        assert_eq!(line.matches('\n').count(), 1);
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!((v["op"].as_str(), v["video"].as_str(), v["artists"][0].as_str()), (Some("ahead"), Some("abc"), Some("A, B")));
     }
 
     #[test]

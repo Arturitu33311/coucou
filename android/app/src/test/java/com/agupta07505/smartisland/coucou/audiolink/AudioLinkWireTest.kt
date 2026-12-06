@@ -137,4 +137,14 @@ class AudioLinkWireTest {
         val over = byteArrayOf(1, ((AudioLinkWire.MAX_AUDIO + 1) shr 8).toByte(), (AudioLinkWire.MAX_AUDIO + 1).toByte())
         assertTrue(AudioLinkWire.decode(over) is Decoded.Bad)
     }
+
+    @Test
+    fun theNextSongGoesAlongOnlyWhenItFits() {
+        val n = NowPlaying("A", "B", "C", "Playing", 5, 9)
+        assertEquals(false, NowWire.nowLine(n).contains("next"))
+        assertEquals(true, NowWire.nowLine(n.copy(nextTitle = "D", nextArtist = "E")).endsWith(""","next":"D","nextArtist":"E"}"""))
+        val big = "\"".repeat(200)
+        val full = NowPlaying(big, big, "", "Playing", 5, 9, big, big)
+        assertEquals(false, NowWire.nowLine(full).contains("next"))
+    }
 }

@@ -53,6 +53,7 @@ MAX_INTRO_S = 120      # a longer official video is lined up by its audio, up to
 MIN_CORR = 0.40        # the alignment's band correlation must reach this (true pairs 0.59-0.99, other songs <= 0.25)
 MIN_MARGIN = 0.18      # ... and beat the best start a second or more away by this much (true >= 0.25, others <= 0.14)
 URL_MARGIN_S = 600     # a stream URL this close to its expiry is resolved again
+AHEAD_SLACK_S = 4  # a song warmed ahead still counts when the player reads its length this much off
 
 # ── matching ──────────────────────────────────────────────────────────────────
 
@@ -325,6 +326,15 @@ def align(video_env, song_env, extra_s):
     return None
 
 
+def selftest_ahead():
+    r = Resolver.__new__(Resolver)
+    r.lock = threading.Lock()
+    r.ahead_picks = {"coqueta": ({"fuerza regida", "grupo frontera"}, 200.0, {"id": "v"})}
+    assert r.warmed("COQUETA", ["Fuerza Regida"], 202) == {"id": "v"}
+    assert r.warmed("COQUETA", ["Otro"], 200) is None and r.warmed("COQUETA", ["Fuerza Regida"], 260) is None
+    assert r.warmed("otra", ["Fuerza Regida"], 200) is None
+
+
 def selftest_pick():
     r = lambda vid, d, v, t="peliculiando", ch="Fuerza Regida", ty="MUSIC_VIDEO_TYPE_OMV": {
         "videoId": vid, "title": t, "duration_seconds": d, "views": v, "videoType": ty, "artists": [{"name": ch}]}
@@ -407,6 +417,7 @@ def selftest_pick():
 
 def selftest():
     selftest_pick()
+    selftest_ahead()
     """No network: a smooth random feature set, and the same shifted by N frames with noise."""
     import random
 
@@ -562,6 +573,39 @@ class Resolver:
     def search(self, query):
         return self.ytm.search(query, filter="videos", limit=20)
 
+    def warmed(self, title, artists, length):
+        """The pick made ahead for this song, when the player names it a little differently than the queue did
+        (an artist more or less, a length a second off)."""
+        with self.lock:
+            hit = getattr(self, "ahead_picks", {}).get(norm(title))
+        if not hit:
+            return None
+        names, seconds, found = hit
+        same = names & {norm(a) for a in artists} and (not length or abs(seconds - length) <= AHEAD_SLACK_S)
+        return found if same else None
+
+    def ahead(self, req):
+        """The next song's video, found and its stream resolved before it is asked for."""
+        title, artists = req.get("title") or "", req.get("artists") or []
+        if req.get("video"):
+            details = (self.ytm.get_song(req.get("video")) or {}).get("videoDetails") or {}
+            title = title or details.get("title") or ""
+            artists = artists or split_artists([details.get("author") or ""])
+            length = float(details.get("lengthSeconds") or 0)
+        else:
+            # a song queued on the phone: known only by name
+            length = float(self.song_id(title, artists)[1] or 0)
+        if not title or not length:
+            return False
+        video, _ = self.answer({"title": title, "artists": artists, "length": length})
+        if video:
+            with self.lock:
+                if not hasattr(self, "ahead_picks"):
+                    self.ahead_picks = {}
+                self.ahead_picks[norm(title)] = ({norm(a) for a in artists}, length,
+                                                 {k: v for k, v in video.items() if k != "url"})
+        return bool(video)
+
     def pick(self, title, artists, length):
         """(the video's pick or None, why not). Reasons: ok, sin_resultados (the search came back empty twice),
         sin_candidatos (results, but none fits the song). A network failure raises (and is not remembered)."""
@@ -569,6 +613,9 @@ class Resolver:
         with self.lock:
             if self.cache["picks"].get(key):
                 return self.cache["picks"][key], "ok"
+        early = self.warmed(title, artists, length)
+        if early:
+            return early, "ok"
         found, reason, cands = None, "sin_resultados", []
         # the title as it is, then a clean query (no "(Official Video)" or other suffix) with a wider tolerance, then
         # the words the other way round: YouTube Music does not always bring the official video the first time
@@ -753,7 +800,9 @@ def main():
     def handle(req):
         try:
             req["artists"] = split_artists(req.get("artists"))
-            if req.get("op") == "refine":
+            if req.get("op") == "ahead":
+                reply({"id": req.get("id"), "ready": r.ahead(req)})
+            elif req.get("op") == "refine":
                 reply({"id": req.get("id"), "offset": r.refine(req)})
             elif req.get("op") == "burned":
                 reply({"id": req.get("id"), "burned": r.burned(req)})

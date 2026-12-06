@@ -163,6 +163,10 @@ class Watchers(private val context: Context, private val signals: PhoneSignals) 
         if (st != null && st.state == PlaybackState.STATE_PLAYING) {
             pos += ((android.os.SystemClock.elapsedRealtime() - st.lastPositionUpdateTime) * st.playbackSpeed).toLong()
         }
+        // players that publish their queue (Mochy does) say which entry sounds: the one after it is next
+        val queue = c.queue.orEmpty()
+        val at = queue.indexOfFirst { it.queueId == st?.activeQueueItemId }
+        val next = if (at >= 0) queue.getOrNull(at + 1)?.description else null
         val now = NowPlaying(
             title = title,
             artist = m.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: m.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST).orEmpty(),
@@ -170,6 +174,8 @@ class Watchers(private val context: Context, private val signals: PhoneSignals) 
             status = status,
             positionMs = pos.coerceAtLeast(0),
             lengthMs = m.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0),
+            nextTitle = next?.title?.toString().orEmpty(),
+            nextArtist = next?.subtitle?.toString().orEmpty(),
         )
         val art = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: m.getBitmap(MediaMetadata.METADATA_KEY_ART)

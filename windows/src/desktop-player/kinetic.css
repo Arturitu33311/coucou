@@ -46,6 +46,8 @@
   justify-content: center;
 }
 
+/* Mochy's lyrics, its "Style 2": the line being sung is bigger and the others dim and soft; the whole line is
+   there from the start, and a wave runs along its letters, each rising, growing and lighting as it is sung. */
 .k-line {
   position: absolute;
   left: 0;
@@ -54,90 +56,100 @@
      so this is 6.4 % of the screen's height at any size */
   font-family: "AvantGarde LT Medium", "GE Inspira", "Intos Display", "Gelasio", "DejaVu Sans", sans-serif;
   font-size: calc(1080px * 0.064);
-  font-weight: 400;
-  line-height: 1.14;
+  font-weight: 800;
+  line-height: 1.25;
   letter-spacing: 0;
-  color: rgba(255, 255, 255, 0.45);
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9), 0 0 24px rgba(0, 0, 0, 0.7);
+  color: rgba(255, 255, 255, 0.58);
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75);
+  animation: k-scroll 0.6s cubic-bezier(0.5, 0.45, 0, 1) var(--wait) both;
 }
-/* the old line leaves before the new one's words come in (kinetic.ts waits OUT_MS): no overlap */
 .k-line.out {
-  animation: k-out 0.3s ease-in forwards;
+  animation: k-out 0.18s ease-in forwards;
 }
 
 .k-word {
   display: inline-block;
-  opacity: 0;
-  transform: translateY(18px);
-  animation:
-    k-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) var(--enter) forwards,
-    k-lit 0.32s ease-out var(--lit) forwards;
+}
+.k-letter {
+  display: inline-block;
+  transform-origin: 50% 80%;
+  animation: k-wave var(--dur) ease-in-out var(--at) forwards;
 }
 
+.k-prev,
 .k-next {
-  margin-top: 26px;
   max-width: 1400px;
   font-family: "AvantGarde LT Medium", "GE Inspira", "Intos Display", "Gelasio", "DejaVu Sans", sans-serif;
-  font-size: calc(1080px * 0.028);
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.36);
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  font-size: calc(1080px * 0.034);
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+  filter: blur(1.5px);
+}
+.k-prev {
+  margin-bottom: 18px;
+  min-height: 1.2em;
+  opacity: 0.24;
+}
+.k-next {
+  margin-top: 26px;
   opacity: 0;
 }
 .k-next.in {
-  animation: k-next-in 0.5s ease-out 0.4s forwards;
+  animation: k-next-in 0.6s ease-out 0.2s forwards;
 }
 
 .dp-kinetic.paused .k-line,
-.dp-kinetic.paused .k-word,
+.dp-kinetic.paused .k-letter,
 .dp-kinetic.paused .k-next {
   animation-play-state: paused;
 }
 
-@keyframes k-in {
+@keyframes k-scroll {
+  from {
+    opacity: 0.5;
+    transform: translateY(56px) scale(0.93);
+  }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
-/* the word being sung turns white with a small lift; the album colour is a thin underline-like glow
-   painted once (no animated shadow) */
-@keyframes k-lit {
-  0% {
-    transform: translateY(0);
-  }
-  50% {
+@keyframes k-wave {
+  43% {
     color: #fff;
-    transform: translateY(-5px);
+    transform: translateY(-0.047em) scale(1.09);
+    text-shadow: 0 0 14px rgba(255, 255, 255, 0.55);
   }
   100% {
     color: #fff;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
 @keyframes k-out {
   to {
     opacity: 0;
-    transform: translateY(-36px);
+    transform: translateY(-30px);
   }
 }
 @keyframes k-next-in {
   to {
-    opacity: 1;
+    opacity: 0.5;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .k-line,
   .k-line.out,
-  .k-word,
+  .k-letter,
   .k-next.in {
     animation: none;
   }
-  .k-word,
-  .k-next {
-    opacity: 1;
-    transform: none;
+  .k-letter {
     color: #fff;
+  }
+  .k-next {
+    opacity: 0.5;
   }
   .k-line.out {
     opacity: 0;

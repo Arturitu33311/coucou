@@ -28,7 +28,7 @@ import { buildRecents, type RecentsView } from "./recents";
 import { buildSearch, QueryGate, type SearchView } from "./search";
 import { buildPlayerBar, type PlayerBarView } from "./bar";
 import { Feedback } from "./feedback";
-import { lyricPlace, lyricShown, lyricsPosOf, playedMatch, playerSource, progressTimerWanted, REST_AFTER_MS, rereadWanted, resting, SongLists, sourceLabel, videoKeyOf } from "./logic";
+import { lyricOverWallpaper, lyricPlace, lyricShown, lyricsPosOf, playedMatch, playerSource, progressTimerWanted, REST_AFTER_MS, rereadWanted, resting, SongLists, sourceLabel, videoKeyOf } from "./logic";
 import type { PlayerItem } from "../core/player";
 import { has3d } from "./tilt";
 import { buildImmersive, type ImmersiveView } from "./immersive";
@@ -70,6 +70,10 @@ for (const e of [scene, art, wash, floor, edge]) e.setAttribute("aria-hidden", "
 
 const halo = div("dp-halo");
 halo.setAttribute("aria-hidden", "true");
+/** With no video, the cover itself in the middle: the blurred one behind says nothing in black and white. */
+const cover = document.createElement("img");
+cover.className = "dp-cover";
+cover.alt = "";
 const time = div("dp-time");
 const date = document.createElement("span");
 date.className = "dp-date";
@@ -134,7 +138,7 @@ function relabelPanels() {
   immersiveView?.relabel();
 }
 
-stage.append(halo, time, gauge.root, ...slots, lyric, kinetic.root, miniClock);
+stage.append(halo, cover, time, gauge.root, ...slots, lyric, kinetic.root, miniClock);
 root.append(scene, art, wash, floor, stage, edge);
 
 const clock = new Clock(clockCanvas, CLOCK_GLYPH_H);
@@ -404,7 +408,7 @@ async function loadLyrics(key: string) {
 function showArt(data: string | null) {
   artData = data;
   root.classList.toggle("has-art", !!data);
-  if (data) artImg.src = data;
+  if (data) artImg.src = cover.src = data;
 }
 
 /** Side of the shrunk cover, and the size of the baked scene (16:9) the browser enlarges to the screen. */
@@ -573,7 +577,8 @@ function paintLyric() {
     if (text) lyric.textContent = text;
   }
   const full = root.classList.contains("immersive");
-  const lyricsShown = lyricShown(text, lyricsOn, videoHasLyrics, full, lyricsPos);
+  const lyricsShown =
+    lyricShown(text, lyricsOn, videoHasLyrics, full, lyricsPos) && !lyricOverWallpaper(hasWallpaper, t?.status);
   root.dataset.lyr = lyricPlace(lyricsPos, full, videoHasLyrics);
   lyric.classList.toggle("on", lyricsShown);
   kinetic.show(text, nextText, lineMs);
@@ -604,6 +609,7 @@ function setWallpaper(on: boolean) {
   root.classList.toggle("has-wallpaper", on);
   document.documentElement.classList.toggle("has-wallpaper", on);
   syncRest();
+  paintLyric();
 }
 
 // ── Gauge ─────────────────────────────────────────────────────────────────────

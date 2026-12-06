@@ -76,7 +76,17 @@ pub enum PhoneMsg {
     Caps,
     State { headphones: Where, call: bool, phone_playing: bool },
     /// What the phone is playing (empty title and `Stopped` when nothing).
-    Now { title: String, artist: String, album: String, status: String, pos_ms: i64, len_ms: i64 },
+    Now {
+        title: String,
+        artist: String,
+        album: String,
+        status: String,
+        pos_ms: i64,
+        len_ms: i64,
+        /// The song queued after this one (title, artist); "" when the phone's player says none.
+        next: String,
+        next_artist: String,
+    },
     /// The cover of what the phone is playing (an image, or nothing at all).
     Art { hash: String, image: Vec<u8> },
 }
@@ -189,7 +199,17 @@ pub fn parse_phone_line(line: &str) -> Result<PhoneMsg, WireError> {
                 return Err(WireError::BadLine);
             }
             let ms = |k: &str| v[k].as_i64().filter(|n| *n >= 0).ok_or(WireError::BadLine);
-            Ok(PhoneMsg::Now { title: text("title")?, artist: text("artist")?, album: text("album")?, status, pos_ms: ms("pos")?, len_ms: ms("len")? })
+            let more = |k: &str| v[k].as_str().unwrap_or("").to_string();
+            Ok(PhoneMsg::Now {
+                title: text("title")?,
+                artist: text("artist")?,
+                album: text("album")?,
+                status,
+                pos_ms: ms("pos")?,
+                len_ms: ms("len")?,
+                next: more("next"),
+                next_artist: more("nextArtist"),
+            })
         }
         Some("art") => {
             let hash = v["hash"].as_str().ok_or(WireError::BadLine)?;
