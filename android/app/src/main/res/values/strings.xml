@@ -731,4 +731,13 @@
     <string name="notas_tile_starting">Starting recording…</string>
     <string name="notas_tile_no_class">No class now. Open Notes to pick a subject.</string>
     <string name="notas_tile_need_permission">Allow the microphone in Coucou to record from here.</string>
+    <string name="notas_channel_warn">Recording warnings</string>
+    <string name="notas_silent_title">Nothing is being heard</string>
+    <string name="notas_silent_text">The microphone has been silent for a minute. Check nothing covers or uses it.</string>
+    <string name="notas_recent">Latest classes</string>
+    <string name="notas_state_ready">Note ready · tap to open</string>
+    <string name="notas_state_error">Failed</string>
+    <string name="notas_state_recording">Recording</string>
+    <string name="notas_state_waiting">Transcribed, waiting for the summary</string>
+    <string name="notas_state_working">Processing</string>
 </resources>

@@ -124,4 +124,13 @@
     <string name="notas_tile_starting">Empezando a grabar…</string>
     <string name="notas_tile_no_class">No hay clase ahora. Abre Notas para elegir materia.</string>
     <string name="notas_tile_need_permission">Da permiso al micrófono en Coucou para grabar desde aquí.</string>
+    <string name="notas_channel_warn">Avisos de grabación</string>
+    <string name="notas_silent_title">No se oye nada</string>
+    <string name="notas_silent_text">El micrófono lleva un minuto en silencio. Revisa que nada lo tape o lo esté usando.</string>
+    <string name="notas_recent">Últimas clases</string>
+    <string name="notas_state_ready">Nota lista · toca para abrir</string>
+    <string name="notas_state_error">Falló</string>
+    <string name="notas_state_recording">Grabando</string>
+    <string name="notas_state_waiting">Transcrita, esperando resumen</string>
+    <string name="notas_state_working">Procesando</string>
 </resources>

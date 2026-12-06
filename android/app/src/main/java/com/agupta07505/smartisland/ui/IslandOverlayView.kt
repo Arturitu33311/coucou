@@ -1268,7 +1268,7 @@ internal fun defaultEstimatedHeightForMode(mode: IslandMode?): Dp {
         IslandMode.Desk -> 280.dp
         IslandMode.Agent -> 165.dp
         IslandMode.JinxMsg -> 156.dp
-        IslandMode.Approval -> 175.dp
+        IslandMode.Approval -> 200.dp
         IslandMode.Question -> 210.dp
         IslandMode.Empty, null -> 280.dp
     }

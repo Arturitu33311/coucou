@@ -17,6 +17,23 @@ object NotasArranque {
     fun materiaPara(clase: ClaseAhora?, ultima: String?): String? =
         clase?.materia?.takeIf { it.isNotBlank() } ?: ultima?.takeIf { it.isNotBlank() }
 
+    const val SIN_MATERIA = "SIN MATERIA"
+    private const val MATERIAS = "materias"
+
+    /** What the screen preselects, so it can always record, with or without network. */
+    fun materiaInicial(clase: ClaseAhora?, ultima: String?, materias: List<String>): String =
+        materiaPara(clase, ultima) ?: materias.firstOrNull() ?: SIN_MATERIA
+
+    fun guardarMaterias(context: Context, materias: List<String>) {
+        if (materias.isEmpty()) return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(MATERIAS, materias.joinToString("\n")).apply()
+    }
+
+    /** The subject list from the last time the server answered. */
+    fun materiasGuardadas(context: Context): List<String> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(MATERIAS, null)
+            ?.split("\n")?.filter { it.isNotBlank() }.orEmpty()
+
     fun recordar(context: Context, materia: String) {
         if (materia.isBlank()) return
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(ULTIMA, materia).apply()
@@ -33,9 +50,10 @@ object NotasArranque {
      * Returns false when there is no subject at all, so the caller can send the user to the screen.
      */
     fun iniciarConDeteccion(context: Context, segundoMic: Boolean = false): Boolean {
-        val clase = runCatching { NotasApi().claseAhora() }.getOrNull()
+        // short wait: with the VPN down the recording must still start at once
+        val clase = runCatching { NotasApi(esperaMs = 2500).claseAhora() }.getOrNull()
         val materia = materiaPara(clase, ultima(context)) ?: return false
-        NotasService.start(context, materia, materia, segundoMic)
-        return true
+        // Android can refuse a microphone service started from the background: report it instead of crashing
+        return runCatching { NotasService.start(context, materia, materia, segundoMic) }.isSuccess
     }
 }
