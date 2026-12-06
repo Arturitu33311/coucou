@@ -1,6 +1,6 @@
 # Jinx DJ
 
-`server.py` picks the next block of songs (OpenRouter) and voices its intro (ElevenLabs, Jinx's voice, at most
+`server.py` picks the next block of songs (Gemini, with Groq behind it; `DJ_CHAIN` changes it) and voices its intro (ElevenLabs, Jinx's voice, at most
 6,000 characters a day). Contract and limits: `docs/superpowers/plans/2026-12-05-jinx-dj.md`.
 
 - Tests: `cd jinx/dj && python3 -m unittest test_server`

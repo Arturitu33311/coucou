@@ -69,39 +69,11 @@ class Cadena(unittest.TestCase):
         self.assertEqual(bloque["tracks"], [{"title": "A", "artist": "B"}])
         self.assertEqual(usados, [1, 2, 3], "el de pago ni se llama")
 
-    def test_los_gratis_comparten_un_plazo_y_luego_no_se_esperan(self):
-        suelta = threading.Event()
-        self.addCleanup(suelta.set)
-        usados = []
-        def lento(p):
-            usados.append("lento")
-            suelta.wait(5)
-        def otro_gratis(p):
-            usados.append("otro gratis")
-        def claude(p):
-            usados.append("claude")
-            return respuesta([{"title": "A", "artist": "B"}])
-        dj = self.dj(lento, otro_gratis, claude)
-        dj.free, dj.budget = {"m0", "m1"}, 0.2
-        self.assertEqual(dj.block(PEDIDO)["tracks"], [{"title": "A", "artist": "B"}])
-        self.assertEqual(usados, ["lento", "claude"], "sin plazo ya no se prueba otro gratis")
-
-    def test_un_gratis_que_fallo_se_deja_descansar(self):
-        usados = []
-        def caido(p):
-            usados.append("gratis")
-            raise OSError("429")
-        def claude(p):
-            usados.append("claude")
-            return respuesta([{"title": "A", "artist": "B"}])
-        dj = self.dj(caido, claude)
-        dj.free = {"m0"}
-        dj.block(PEDIDO)
-        dj.block(PEDIDO)
-        self.assertEqual(usados, ["gratis", "claude", "claude"])
-        dj.resting["m0"] = 0  # pasado el descanso se vuelve a probar
-        dj.block(PEDIDO)
-        self.assertEqual(usados[-2:], ["gratis", "claude"])
+    def test_la_cadena_solo_usa_proveedores_con_llave_y_en_orden(self):
+        llaves = {"GEMINI_API_KEY": "k", "GROQ_API_KEY": ""}
+        nombres = [n for n, _ in s.askers("gemini:a, groq:b,otro:c,gemini:d", lambda n: llaves[n])]
+        self.assertEqual(nombres, ["a", "d"])
+        self.assertNotIn("claude", s.CHAIN)
 
     def test_si_todos_fallan_es_error(self):
         with self.assertRaises(ValueError):

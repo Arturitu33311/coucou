@@ -15,7 +15,6 @@ import hashlib
 import hmac
 import json
 import time
-import queue
 import os
 import re
 import subprocess
@@ -28,20 +27,20 @@ from pathlib import Path
 
 VOICE_ID = "smfxcYtxs2hlvFrxbKIg"  # Jinx
 TTS_MODEL = "eleven_v4_turbo"
-# The order the owner asked for: free models, then the server's own Claude Code, then the cheapest paid model.
-FREE_MODELS = os.environ.get("DJ_FREE_MODELS", "particle-ai/particle-1:free,baidu/ernie-5.5-flash-preview:free").split(",")
-# All the free ones together get this long: slower than that, the phone's owner thinks the DJ is broken.
-FREE_BUDGET_S = float(os.environ.get("DJ_FREE_BUDGET", "5"))  # they mostly miss it: never keep the listener waiting
-FREE_REST_S = 2 * 60 * 60  # a free model that failed or was too slow is not waited for again until then
-PAID_MODEL = os.environ.get("DJ_PAID_MODEL", "anthropic/claude-haiku-5.5")  # empty: never pay
-CLAUDE_BIN = "/home/alan/.local/bin/claude"
+# Who picks the songs, in order: (provider, model). All answer in 1-2 s; measured 2026-12-05: Flash keeps to the
+# asked mood best, the Lite ones cover its limits, Groq's open model makes songs up so it only covers for Gemini.
+# Not Claude: the server's sign-in is what Jinx codes with.
+CHAIN = os.environ.get("DJ_CHAIN", "gemini:gemini-3.5-flash,gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite,groq:openai/gpt-oss-120b")
+PROVIDERS = {"gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
+             "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY")}
+MODEL_TIMEOUT_S = 8
 DAILY_CAP = int(os.environ.get("DJ_DAILY_CHARS", "6000"))
 SECRETS_BIN = "/home/alan/.hermes/hermes-agent/venv/bin/hermes-secrets"
 ACTIVITIES = ("class", "study", "code", "game", "free")
 MAX_BODY = 64 * 1024
 CONTEXT_TTL_S = 180  # the PC repeats what is being played every minute
-NIGHT_STYLE = ("de noche: canciones tristes o nostálgicas, del ambiente de The One That Got Away, "
-               "Love Me Not o Tu Boda")
+NIGHT_STYLE = ("de noche: SOLO canciones tristes, de desamor o nostálgicas y de ritmo lento o medio, del ambiente "
+               "de The One That Got Away, Love Me Not o Tu Boda; nada de fiesta, antro, perreo ni corridos de fanfarroneo")
 MAX_RECENT = 120  # heard or already proposed lately: none of them comes back
 MAX_INTRO = 260
 
@@ -53,7 +52,8 @@ Reglas:
   descubrimientos cercanos. No repitas "recent" ni pongas nada de "skipped" ni de esos mismos artistas saltados.
 - Si hay "request", manda sobre todo lo demás.
 - "playing" es el juego que tiene abierto en la PC y "style" el ambiente que quiere (por el juego o por la hora):
-  respétalo, con canciones de sus gustos que encajen y parecidas. Sin "style" pero con "playing", deduce el
+  "style" es obligatorio: las 8 canciones deben tener ese ánimo, aunque eso deje fuera los éxitos de sus
+  artistas favoritos (usa sus canciones que sí encajen y artistas parecidos). Sin "style" pero con "playing", deduce el
   ambiente por el juego. Las canciones que "style" menciona son ejemplos del ambiente, no una lista fija.
 - activity: class = en clase, tranquilo y sin sobresaltos; study y code = para concentrarse; game = con energía.
 - intro: 1 o 2 frases, máximo 200 caracteres, que presenten la tanda; nombra como mucho la primera canción.
@@ -118,36 +118,11 @@ def parse_model(raw: str, req: dict) -> tuple[str, list[dict]]:
     return _text(data.get("intro"), MAX_INTRO), tracks
 
 
-def _within(seconds, ask, req):
-    """ask(req), given up after `seconds` (None: no limit). A socket timeout does not bound the whole answer: a
-    model that trickles keep-alives holds the request for minutes. The abandoned call dies on its own."""
-    if seconds is None:
-        return ask(req)
-    done = queue.Queue(1)
-
-    def run():
-        try:
-            done.put((True, ask(req)))
-        except Exception as e:  # noqa: BLE001
-            done.put((False, e))
-
-    threading.Thread(target=run, daemon=True).start()
-    try:
-        ok, value = done.get(timeout=seconds)
-    except queue.Empty:
-        raise TimeoutError("over the time budget") from None
-    if not ok:
-        raise value
-    return value
-
-
 class Dj:
     def __init__(self, state: Path, ask, tts, daily_cap: int = DAILY_CAP,
                  today=lambda: datetime.date.today().isoformat()):
         self.state, self.tts, self.cap, self.today = Path(state), tts, daily_cap, today
         self.askers = ask if isinstance(ask, list) else [("model", ask)]  # [(name, function)], tried in order
-        self.free, self.budget = set(), FREE_BUDGET_S  # names that share the time budget
-        self.resting = {}  # free model -> when to try it again
         self.context, self.context_until = {}, 0.0  # the game open on the PC
         (self.state / "audio").mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.Lock()
@@ -184,20 +159,14 @@ class Dj:
         return digest
 
     def pick(self, req: dict) -> tuple[str, list[dict]]:
-        free_until = time.monotonic() + self.budget
         for name, ask in self.askers:
-            left = free_until - time.monotonic() if name in self.free else None
-            if left is not None and (left <= 0 or time.monotonic() < self.resting.get(name, 0)):
-                continue
             started = time.monotonic()
             try:
-                picked = parse_model(_within(left, ask, req) or "", req)
-                print("dj: picked by %s in %.0f s" % (name, time.monotonic() - started), file=sys.stderr, flush=True)
+                picked = parse_model(ask(req) or "", req)
+                print("dj: picked by %s in %.1f s" % (name, time.monotonic() - started), file=sys.stderr, flush=True)
                 return picked
             except Exception as e:  # noqa: BLE001
-                if name in self.free:
-                    self.resting[name] = time.monotonic() + FREE_REST_S
-                print("dj: %s failed after %.0f s: %s" % (name, time.monotonic() - started, str(e)[:100]),
+                print("dj: %s failed after %.1f s: %s" % (name, time.monotonic() - started, str(e)[:100]),
                       file=sys.stderr, flush=True)
         raise ValueError("no model could pick")
 
@@ -310,27 +279,28 @@ def _post(url: str, headers: dict, body: dict, timeout: int = 45) -> bytes:
         return r.read()
 
 
-def openrouter(key: str, model: str, max_tokens: int, timeout: int):
+def chat(base: str, key: str, model: str, timeout: int = MODEL_TIMEOUT_S):
+    """One OpenAI-style chat completion, thinking kept to the minimum: it is a list of songs."""
     def ask(req: dict) -> str:
-        answer = _post("https://openrouter.ai/api/v1/chat/completions", {"Authorization": "Bearer " + key}, {
-            "model": model, "max_tokens": max_tokens, "temperature": 0.9, "response_format": {"type": "json_object"},
+        answer = _post(base + "/chat/completions", {"Authorization": "Bearer " + key, "User-Agent": "jinx-dj/1.0"}, {
+            "model": model, "max_tokens": 2000, "temperature": 0.9, "reasoning_effort": "low",
+            "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": PERSONA},
                          {"role": "user", "content": json.dumps(req, ensure_ascii=False)}]}, timeout)
         return json.loads(answer)["choices"][0]["message"]["content"]
     return ask
 
 
-def claude_code(workdir: Path, timeout: int = 40):
-    """The server's signed-in Claude Code, with no tools, settings or MCP servers: it only writes the answer."""
-    def ask(req: dict) -> str:
-        done = subprocess.run(
-            [CLAUDE_BIN, "-p", "--model", "haiku", "--output-format", "text", "--system-prompt", PERSONA,
-             "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", ""],
-            input=json.dumps(req, ensure_ascii=False), capture_output=True, text=True, timeout=timeout, cwd=workdir)
-        if done.returncode != 0:
-            raise RuntimeError("claude: " + (done.stderr or done.stdout).strip()[-100:])
-        return done.stdout
-    return ask
+def askers(chain: str, secret_of) -> list:
+    """[(name, ask)] for the chain's entries whose provider has a key."""
+    out = []
+    for entry in chain.split(","):
+        provider, _, model = entry.strip().partition(":")
+        base, name = PROVIDERS.get(provider, ("", ""))
+        key = secret_of(name) if base and model else ""
+        if key:
+            out.append((model, chat(base, key, model)))
+    return out
 
 
 def elevenlabs(key: str):
@@ -345,14 +315,11 @@ def elevenlabs(key: str):
 
 def main() -> None:
     state = Path(os.environ.get("DJ_STATE", Path.home() / ".local/share/jinx-dj"))
-    key = secret("OPENROUTER_API_KEY")
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    askers = [(m, openrouter(key, m, 4000, 25)) for m in FREE_MODELS if m]  # free ones think before answering
-    askers.append(("claude-code", claude_code(state)))
-    if PAID_MODEL:
-        askers.append((PAID_MODEL, openrouter(key, PAID_MODEL, 900, 20)))
-    dj = Dj(state, askers, elevenlabs(secret("ELEVENLABS_API_KEY")))
-    dj.free = {m for m in FREE_MODELS if m}
+    chain = askers(CHAIN, secret)
+    if not chain:
+        sys.exit("dj: no model has a key")
+    dj = Dj(state, chain, elevenlabs(secret("ELEVENLABS_API_KEY")))
     port = int(os.environ.get("DJ_PORT", "8940"))
     print("jinx-dj on 127.0.0.1:%d" % port, flush=True)
     make_server(("127.0.0.1", port), dj, secret("JINX_DJ_TOKEN")).serve_forever()
