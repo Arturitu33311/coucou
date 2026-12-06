@@ -66,7 +66,11 @@ Reglas:
 - Devuelve SOLO JSON: {"intro": "...", "tracks": [{"title": "...", "artist": "..."}]}.
 - 8 canciones reales que existan en YouTube Music, con su título y artista exactos. Mezcla cosas de sus gustos con
   descubrimientos cercanos. No repitas "recent" ni pongas nada de "skipped" ni de esos mismos artistas saltados.
-- Si hay "request", manda sobre todo lo demás.
+- Si hay "request", manda sobre todo lo demás. Si nombra una canción concreta (aunque venga con faltas de ortografía,
+  en voz alta o con "pon…" delante: "pon the one thet got away"), la PRIMERA pista es exactamente esa canción, con su título
+  y artista oficiales (si solo dice el título, el artista más conocido de esa canción), y las demás se parecen a ella.
+  Si nombra un artista, la primera es de ese artista y la tanda gira en torno a él. Nunca la dejes fuera ni la cambies por
+  otra "parecida". Si pide un estilo o ánimo, sigue ese estilo.
 - "playing" es el juego que tiene abierto en la PC y "style" el ambiente que quiere (por el juego o por la hora):
   "style" es obligatorio: las 8 canciones deben tener ese ánimo, aunque eso deje fuera los éxitos de sus
   artistas favoritos (usa sus canciones que sí encajen y artistas parecidos). Sin "style" pero con "playing", deduce el
