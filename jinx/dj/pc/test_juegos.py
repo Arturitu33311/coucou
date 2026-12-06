@@ -41,5 +41,22 @@ class Estilos(unittest.TestCase):
         self.assertEqual(j.estilo("Project Zomboid", reglas), "")
 
 
+class Haciendo(unittest.TestCase):
+    def test_clase_por_nombre_o_porque_se_repite(self):
+        h = 3600
+        self.assertTrue(j.en_clase([("Clase de Cálculo", 0, h, False)], 10))
+        self.assertTrue(j.en_clase([("Circuitos", 0, h, True)], 10))
+        self.assertFalse(j.en_clase([("Circuitos", 0, h, False)], 10))
+        self.assertFalse(j.en_clase([("Gym", 0, h, True)], 10))
+        self.assertFalse(j.en_clase([("Clase", 0, h, True)], h + 1))
+        self.assertFalse(j.en_clase([("Curso", 0, 24 * h, True)], 10), "todo el día no es una clase")
+
+    def test_programar_necesita_a_alguien_frente_a_la_pantalla(self):
+        self.assertEqual(j.haciendo([], 0, 5, True), "code")
+        self.assertEqual(j.haciendo([], 0, 999, True), "")
+        self.assertEqual(j.haciendo([], 0, 5, False), "")
+        self.assertEqual(j.haciendo([("Clase", 0, 3600, False)], 10, 999, False), "class")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@ import subprocess
 import sys
 import threading
 import unicodedata
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -43,8 +44,19 @@ SECRETS_BIN = "/home/alan/.hermes/hermes-agent/venv/bin/hermes-secrets"
 ACTIVITIES = ("class", "study", "code", "game", "free")
 MAX_BODY = 64 * 1024
 CONTEXT_TTL_S = 180  # the PC repeats what is being played every minute
-NIGHT_STYLE = ("de noche: SOLO canciones tristes, de desamor o nostálgicas y de ritmo lento o medio, del ambiente "
-               "de The One That Got Away, Love Me Not o Tu Boda; nada de fiesta, antro, perreo ni corridos de fanfarroneo")
+SAD = ("SOLO canciones tristes, de desamor o nostálgicas y de ritmo lento o medio, del ambiente de The One That Got "
+       "Away, Love Me Not o Tu Boda; nada de fiesta, antro, perreo ni corridos de fanfarroneo")
+NIGHT_STYLE = "de noche: " + SAD
+DRIVE_STYLE = "va manejando: " + SAD
+OUTPUTS = ("speaker", "wired", "bluetooth", "car")
+DOING = ("class", "code")
+# WMO weather codes, as Open-Meteo gives them
+SKIES = {0: "despejado", 1: "casi despejado", 2: "parcialmente nublado", 3: "nublado", 45: "niebla", 48: "niebla",
+         51: "llovizna", 53: "llovizna", 55: "llovizna", 61: "lluvia ligera", 63: "lluvia", 65: "lluvia fuerte",
+         71: "nieve", 73: "nieve", 75: "nieve", 80: "chubascos", 81: "chubascos", 82: "chubascos fuertes",
+         95: "tormenta", 96: "tormenta", 99: "tormenta"}
+MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+          "noviembre", "diciembre")
 MAX_RECENT = 120  # heard or already proposed lately: none of them comes back
 MAX_INTRO = 260
 
@@ -59,6 +71,10 @@ Reglas:
   "style" es obligatorio: las 8 canciones deben tener ese ánimo, aunque eso deje fuera los éxitos de sus
   artistas favoritos (usa sus canciones que sí encajen y artistas parecidos). Sin "style" pero con "playing", deduce el
   ambiente por el juego. Las canciones que "style" menciona son ejemplos del ambiente, no una lista fija.
+- "now" suena en este momento y "finished" son las que acaba de escuchar completas: sigue ese hilo sin repetirlas.
+  "top" son sus canciones más escuchadas: úsalas como brújula.
+- "output" dice dónde suena (bocina, audífonos con cable, bluetooth o auto).
+- "date" y "weather" son un toque ligero: pueden asomar en la intro o en alguna canción que encaje, sin volverlo tema.
 - activity: class = en clase, tranquilo y sin sobresaltos; study y code = para concentrarse; game = con energía.
 - intro: 1 o 2 frases, máximo 200 caracteres, que presenten la tanda; nombra como mucho la primera canción.
   Puedes poner una etiqueta de actuación en inglés entre corchetes al inicio, como [warmly] o [excited].
@@ -102,7 +118,44 @@ def clean_request(body) -> dict:
     return {"hour": hour, "weekday": weekday, "activity": activity, "request": _text(body.get("request"), 200),
             "taste": {"artists": [a for a in (_text(x, 120) for x in artists[:30]) if a],
                       "liked": _songs(taste.get("liked"), 60)},
-            "recent": _songs(body.get("recent"), MAX_RECENT), "skipped": _songs(body.get("skipped"), 40)}
+            "recent": _songs(body.get("recent"), MAX_RECENT), "skipped": _songs(body.get("skipped"), 40),
+            "now": _songs([body.get("now")], 1), "finished": _songs(body.get("finished"), 20),
+            "top": _songs(body.get("top"), 30), "output": body.get("output") if body.get("output") in OUTPUTS else ""}
+
+
+def weather_words(answer: bytes) -> str:
+    """"lluvia, 12 °C" from an Open-Meteo answer: the city and its coordinates go no further than this."""
+    now = json.loads(answer)["current"]
+    return "%s, %d °C" % (SKIES.get(now["weather_code"], "variable"), round(now["temperature_2m"]))
+
+
+class Weather:
+    """The sky in the configured city, refreshed behind the request's back: a block never waits for it."""
+
+    def __init__(self, city: str, fetch=None):
+        self.city, self.words, self.due = city, "", 0.0
+        self.fetch = fetch or self._fetch
+
+    def _fetch(self) -> str:
+        def get(url):
+            with urllib.request.urlopen(url, timeout=6) as r:
+                return r.read()
+        place = json.loads(get("https://geocoding-api.open-meteo.com/v1/search?count=1&name="
+                               + urllib.parse.quote(self.city)))["results"][0]
+        return weather_words(get("https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code"
+                                 "&latitude=%s&longitude=%s" % (place["latitude"], place["longitude"])))
+
+    def refresh(self) -> None:
+        try:
+            self.words = self.fetch()
+        except Exception as e:  # noqa: BLE001
+            print("dj: no weather: %s" % type(e).__name__, file=sys.stderr, flush=True)
+
+    def now(self) -> str:
+        if self.city and time.monotonic() >= self.due:
+            self.due = time.monotonic() + 30 * 60
+            threading.Thread(target=self.refresh, daemon=True).start()
+        return self.words
 
 
 def parse_model(raw: str, req: dict) -> tuple[str, list[dict]]:
@@ -129,6 +182,7 @@ class Dj:
         self.askers = ask if isinstance(ask, list) else [("model", ask)]  # [(name, function)], tried in order
         self.context, self.context_until = {}, 0.0  # the game open on the PC
         self.resting = {}  # model -> when to try it again
+        self.weather = Weather("")
         (self.state / "audio").mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.Lock()
 
@@ -179,21 +233,33 @@ class Dj:
         raise ValueError("no model could pick")
 
     def set_context(self, body) -> None:
-        """What the PC says is being played; an empty game clears it."""
+        """What the PC says is going on: the game open and, in one word, what its owner is doing."""
         if not isinstance(body, dict) or not isinstance(body.get("game"), str):
             raise ValueError("game must be a text")
         game = _text(body.get("game"), 80)
-        self.context = {"playing": game, "style": _text(body.get("style"), 300)} if game else {}
+        context = {"playing": game, "style": _text(body.get("style"), 300)} if game else {}
+        if body.get("doing") in DOING:
+            context["doing"] = body["doing"]
+        self.context = context
         self.context_until = time.monotonic() + CONTEXT_TTL_S
 
     def in_context(self, req: dict) -> dict:
-        game = self.context if time.monotonic() < self.context_until else {}
-        if game:
-            return {**req, "activity": "game", **{k: v for k, v in game.items() if v}}
+        pc = self.context if time.monotonic() < self.context_until else {}
+        if pc.get("playing"):
+            return {**req, "activity": "game", **{k: pc[k] for k in ("playing", "style") if pc.get(k)}}
+        if pc.get("doing") and req["activity"] == "free" and req.get("output") != "car":
+            req = {**req, "activity": pc["doing"]}
+        if req.get("output") == "car":
+            return {**req, "style": DRIVE_STYLE}
         return {**req, "style": NIGHT_STYLE} if req["hour"] >= 20 or req["hour"] < 6 else req
 
+    def ambient(self) -> dict:
+        day = datetime.date.fromisoformat(self.today())
+        sky = self.weather.now()
+        return {"date": "%d de %s" % (day.day, MONTHS[day.month - 1]), **({"weather": sky} if sky else {})}
+
     def block(self, body) -> dict:
-        req = self.in_context(clean_request(body))
+        req = {**self.in_context(clean_request(body)), **self.ambient()}
         intro, tracks = self.pick(req)
         digest = self.speak(intro)
         self._remember(req, tracks)
@@ -333,6 +399,9 @@ def main() -> None:
     if not chain:
         sys.exit("dj: no model has a key")
     dj = Dj(state, chain, elevenlabs(secret("ELEVENLABS_API_KEY")))
+    city = state / "city"  # one line, e.g. "Monterrey"; without the file there is no weather
+    dj.weather = Weather(city.read_text().strip() if city.exists() else os.environ.get("DJ_CITY", ""))
+    dj.weather.now()
     port = int(os.environ.get("DJ_PORT", "8940"))
     print("jinx-dj on 127.0.0.1:%d" % port, flush=True)
     make_server(("127.0.0.1", port), dj, secret("JINX_DJ_TOKEN")).serve_forever()

@@ -137,6 +137,27 @@ class Ambiente(unittest.TestCase):
         self.dj.context_until = 0
         self.assertNotIn("playing", self.pedido())
 
+    def test_lo_que_hace_en_la_pc_y_el_auto(self):
+        self.dj.set_context({"game": "", "doing": "class"})
+        self.assertEqual(self.pedido()["activity"], "class")
+        self.assertEqual(self.pedido(activity="study")["activity"], "study", "lo que pide manda")
+        en_auto = self.pedido(output="car")
+        self.assertEqual((en_auto["activity"], en_auto["style"]), ("free", s.DRIVE_STYLE))
+        self.dj.set_context({"game": "", "doing": "titulo de mi evento"})
+        self.assertEqual(self.pedido()["activity"], "free")
+
+    def test_sesion_fecha_y_clima_llegan_acotados(self):
+        cancion = {"title": "T", "artist": "A"}
+        self.dj.today = lambda: "2026-12-05"
+        r = self.pedido(now=cancion, finished=[cancion] * 99, top="basura", output="en casa de Juan")
+        self.assertEqual((r["now"], len(r["finished"]), r["top"], r["output"]), ([cancion], 20, [], ""))
+        self.assertEqual(r["date"], "5 de diciembre")
+        self.assertNotIn("weather", r)
+        self.dj.weather = s.Weather("x", fetch=lambda: "lluvia, 12 °C")
+        self.dj.weather.refresh()
+        self.assertEqual(self.pedido()["weather"], "lluvia, 12 °C")
+        self.assertEqual(s.weather_words(b'{"current": {"weather_code": 61, "temperature_2m": 11.6}}'), "lluvia ligera, 12 °C")
+
     def test_contexto_basura(self):
         for malo in ([], {"game": 5}, None):
             with self.assertRaises(ValueError):
