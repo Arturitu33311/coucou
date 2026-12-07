@@ -29,9 +29,12 @@ object FotosSesion {
     }
 
     /** How many photos were prepared. */
-    fun preparar(dir: File, inicioMs: Long, finMs: Long, galeria: LectorGaleria, max: Int = MAX): Int {
+    fun preparar(
+        dir: File, inicioMs: Long, finMs: Long, galeria: LectorGaleria, max: Int = MAX, omitir: Set<String> = emptySet(),
+    ): Int {
         val holguraMs = FotosClase.MARGEN_S * 1000L
         val candidatas = galeria.candidatas(inicioMs - holguraMs - HOLGURA_INDEXADO_MS, finMs + holguraMs + HOLGURA_INDEXADO_MS)
+            .filter { it.id !in omitir }
         var n = 0
         for (f in FotosClase.ubicar(inicioMs, finMs, candidatas)) {
             if (n >= max) break

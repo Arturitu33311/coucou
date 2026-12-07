@@ -716,6 +716,11 @@
     <string name="notas_photos">Class photos</string>
     <string name="notas_photos_hint">When the class ends, the photos you took with the camera during it go up to your notes at their minute. Only the camera folder, only those minutes.</string>
     <string name="notas_photos_denied">Without access to photos they cannot be added. You can allow it in the phone\'s settings.</string>
+    <string name="notas_photos_past">Look for photos of past classes</string>
+    <string name="notas_photos_searching">Looking…</string>
+    <string name="notas_photos_past_found">%d photos found; they go up to their classes now.</string>
+    <string name="notas_photos_past_none">No new photos from the last 7 days of classes.</string>
+    <string name="notas_photos_past_failed">Could not reach the notes server. Try again with a connection.</string>
     <string name="notas_perm_denied">Microphone permission is needed to record. Allow it in the system settings and try again.</string>
     <string name="notas_rec_failed">The recorder could not start.</string>
     <string name="notas_upload_pending">%1$d segments waiting to upload</string>
