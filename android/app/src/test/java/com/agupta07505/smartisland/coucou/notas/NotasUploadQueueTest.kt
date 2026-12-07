@@ -34,6 +34,10 @@ class NotasUploadQueueTest {
         }
         override fun marcar(sid: String, t: Int): Int { if (down) throw IOException("down"); log += "marca:$sid:$t"; return 200 }
         override fun terminar(sid: String): Int { if (down) throw IOException("down"); log += "terminar:$sid"; return 200 }
+        var fotoCode = 200
+        override fun subirFoto(sid: String, id: String, t: Int, file: File): Int {
+            if (down) throw IOException("down"); log += "foto:$sid:$id:$t"; return fotoCode
+        }
     }
 
     private fun queue(f: Fake, sleeps: MutableList<Long> = mutableListOf()) =
@@ -159,5 +163,36 @@ class NotasUploadQueueTest {
         assertTrue(q.drain())
         assertEquals(d.name.removePrefix(UploadQueue.PEND).toLong() / 1000, f.creadaVista)
         assertEquals(d.name, f.cidVisto)
+    }
+
+    @Test fun photosGoUpAfterTheMarksAndBeforeTheSessionIsClosed() {
+        val f = Fake(); val q = queue(f)
+        val d = session(q, "S1", UploadQueue.chunkName(0, 1), "f11_754.foto")
+        File(d, UploadQueue.TERMINAR).writeText("1")
+        assertEquals(3, q.pendingCount())   // segment + photo + the pending /terminar
+        assertTrue(q.drain())
+        assertEquals(listOf("chunk:S1:0:1", "foto:S1:11:754", "terminar:S1"), f.log)
+        assertFalse(d.exists())
+    }
+
+    @Test fun aRejectedPhotoIsDroppedAndDoesNotBlockTheClass() {
+        val f = Fake().apply { fotoCode = 400 }; val q = queue(f)
+        val d = session(q, "S1", "f11_754.foto")
+        File(d, UploadQueue.TERMINAR).writeText("1")
+        assertTrue(q.drain())
+        assertFalse(d.exists())
+    }
+
+    @Test fun aPhotoThatCouldNotGoUpIsKeptAndSentLaterWithoutClosingTheClassTwice() {
+        val f = Fake().apply { fotoCode = 503 }; val q = queue(f)
+        val d = session(q, "S1", "f11_754.foto")
+        File(d, UploadQueue.TERMINAR).writeText("1")
+        assertFalse(q.drain())
+        assertTrue(File(d, "f11_754.foto").exists())          // not lost
+        assertEquals(1, f.log.count { it.startsWith("terminar") })
+        f.fotoCode = 200; f.log.clear()
+        assertTrue(q.drain())
+        assertEquals(listOf("foto:S1:11:754"), f.log)
+        assertFalse(d.exists())
     }
 }

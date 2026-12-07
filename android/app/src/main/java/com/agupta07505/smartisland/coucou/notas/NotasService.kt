@@ -124,6 +124,7 @@ class NotasService : Service() {
         val segundo = intent.getBooleanExtra(EXTRA_SEGUNDO, false)
         if (materia.isNotBlank()) NotasArranque.recordar(this, materia)
         inicio = SystemClock.elapsedRealtime()
+        inicioMs = System.currentTimeMillis()
         silencio.reiniciar()
         marks = 0
         idx = 0
@@ -256,11 +257,20 @@ class NotasService : Service() {
         kick()
     }
 
+    private var inicioMs = 0L
+
+    /** Camera photos taken during the class go into the session folder before it is closed, so they upload with it. */
+    private fun fotosDeLaClase(d: File) {
+        if (inicioMs <= 0 || !FotosGaleria.activadas(this) || !FotosGaleria.permitido(this)) return
+        runCatching { FotosSesion.preparar(d, inicioMs, System.currentTimeMillis(), FotosGaleria(this)) }
+    }
+
     private fun stopRecording() {
         if (!recording) return
         recording = false
         handler.removeCallbacksAndMessages(null)
         closeSegment()
+        dir?.let { fotosDeLaClase(it) }
         dir?.let {
             File(it, UploadQueue.TERMINAR).writeText("1")
             File(it, UploadQueue.ACTIVA).delete()

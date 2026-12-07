@@ -114,6 +114,9 @@
     <string name="notas_second_mic">Segundo micrófono</string>
     <string name="notas_second_mic_hint">Graba una segunda pista con el micrófono de cámara, si el teléfono lo permite</string>
     <string name="notas_second_mic_failed">Este teléfono no permite dos micrófonos a la vez: se graba solo la pista 1.</string>
+    <string name="notas_photos">Fotos de la clase</string>
+    <string name="notas_photos_hint">Al terminar la clase, las fotos que tomaste con la cámara durante ella se suben a tus notas en su minuto. Solo la carpeta de la cámara y solo esos minutos.</string>
+    <string name="notas_photos_denied">Sin acceso a las fotos no se pueden agregar. Puedes permitirlo en los ajustes del teléfono.</string>
     <string name="notas_perm_denied">Hace falta el permiso del micrófono para grabar. Actívalo en los ajustes del sistema y vuelve a intentarlo.</string>
     <string name="notas_rec_failed">No se pudo iniciar la grabadora.</string>
     <string name="notas_upload_pending">%1$d segmentos esperando para subir</string>

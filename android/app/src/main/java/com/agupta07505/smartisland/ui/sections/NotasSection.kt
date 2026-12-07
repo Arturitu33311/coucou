@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.agupta07505.smartisland.R
 import com.agupta07505.smartisland.coucou.notas.ClaseAhora
+import com.agupta07505.smartisland.coucou.notas.FotosGaleria
 import com.agupta07505.smartisland.coucou.notas.NotasApi
 import com.agupta07505.smartisland.coucou.notas.NotasBus
 import com.agupta07505.smartisland.coucou.notas.NotasCola
@@ -64,6 +65,12 @@ fun NotasSection() {
     var offline by remember { mutableStateOf(false) }
     var segundoMic by remember { mutableStateOf(false) }
     var permisoNegado by remember { mutableStateOf(false) }
+    // the switch only reads "on" while the permission is really there (it can be taken away in the phone's settings)
+    var fotos by remember { mutableStateOf(FotosGaleria.activadas(context) && FotosGaleria.permitido(context)) }
+    var fotosSinPermiso by remember { mutableStateOf(false) }
+    val permisoFotos = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        fotos = ok; fotosSinPermiso = !ok; FotosGaleria.activar(context, ok)
+    }
     var ahora by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
     var sesiones by remember { mutableStateOf<List<SesionInfo>>(emptyList()) }
 
@@ -183,6 +190,21 @@ fun NotasSection() {
                         )
                     }
                     Switch(checked = segundoMic, enabled = !estado.grabando, onCheckedChange = { segundoMic = it })
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.notas_photos), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            stringResource(if (fotosSinPermiso) R.string.notas_photos_denied else R.string.notas_photos_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (fotosSinPermiso) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = fotos, onCheckedChange = { on ->
+                        if (!on) { fotos = false; FotosGaleria.activar(context, false); fotosSinPermiso = false }
+                        else if (FotosGaleria.permitido(context)) { fotos = true; FotosGaleria.activar(context, true) }
+                        else permisoFotos.launch(FotosGaleria.permiso())
+                    })
                 }
             }
         }

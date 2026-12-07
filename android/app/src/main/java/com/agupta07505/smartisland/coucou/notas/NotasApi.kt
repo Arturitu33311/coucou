@@ -52,6 +52,9 @@ class NotasApi(private val base: String = BASE, private val esperaMs: Int = 8000
     override fun terminar(sid: String): Int =
         post("$base/api/sesiones/$sid/terminar", ByteArray(0), "application/json").first
 
+    override fun subirFoto(sid: String, id: String, t: Int, file: File): Int =
+        post("$base/api/sesiones/$sid/foto?id=$id&t=$t", file.readBytes(), "image/jpeg").first
+
     private fun getText(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
