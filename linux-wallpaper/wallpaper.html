@@ -627,9 +627,8 @@ function frame(now) {
 
   // clock, centre of the left half
   ensureClock();
-  const cx0 = W * .30, ey = H * .09, sway = Math.sin(t / 5);
   if (clockBox && clockEcho && clockFill) {
-    const ex = cx0 - clockBox.w / 2;
+    const cx0 = W * .30, ey = H * .09, ex = cx0 - clockBox.w / 2, sway = Math.sin(t / 5);
     ctx.drawImage(clockEcho, ex - 5 + sway * 4, ey + 6);
     ctx.drawImage(clockFill, ex, ey);
   }
