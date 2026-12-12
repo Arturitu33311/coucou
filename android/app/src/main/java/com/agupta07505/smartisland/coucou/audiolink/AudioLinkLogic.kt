@@ -94,11 +94,8 @@ object AudioLinkLogic {
                 }
             }
         }
-        // Last one to start wins: what starts on one device pauses the other. Only a start counts (the device
-        // was not playing a moment ago), so a state line repeated by the phone never pauses anything twice.
+        // Only the Hold rule remains: with the link down the laptop must not play into the void. (Relay: both mix.)
         when {
-            ev == Event.PhoneMedia(true) && s.mode == Mode.Relay && s.pcPlaying && !state.phonePlaying -> out += Action.PausePc
-            ev == Event.PcMedia(true) && s.mode == Mode.Relay && s.phonePlaying && !state.pcPlaying -> out += Action.PausePhone
             ev == Event.PcMedia(true) && s.mode == Mode.Hold && !state.pcPlaying -> out += Action.PausePc
         }
         return s to out

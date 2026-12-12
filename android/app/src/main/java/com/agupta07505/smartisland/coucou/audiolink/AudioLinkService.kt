@@ -394,13 +394,15 @@ class AudioLinkService : Service(), PhoneSignals {
             // No focus yet: it is taken when sound arrives, so opening the link never pauses the phone's own music.
         }
 
+        /**
+         * Mix, do not take over (2026-12-11): the relay no longer asks for audio focus, so the laptop's sound (a game,
+         * a call) plays together with whatever the phone plays (Mochy) and neither pauses the other. `holdsFocus`
+         * only marks "sound is flowing" for the idle timer; the AudioTrack plays without focus.
+         */
         private fun takeFocus(): Boolean {
-            val granted = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-            if (granted) {
-                holdsFocus = true
-                gate.focusGranted()
-            }
-            return granted
+            holdsFocus = true
+            gate.focusGranted()
+            return true
         }
 
         private fun giveFocusBack() {

@@ -120,11 +120,9 @@ pub fn step(state: &State, ev: Event) -> (State, Vec<Action>) {
             }
         }
     }
-    // Last one to start wins: what starts on one device pauses the other. Only a start counts (the device
-    // was not playing a moment ago), so a state line repeated by the phone never pauses anything twice.
+    // Only the Hold rule remains: with the link down the laptop must not play into the void. (Relay: both mix.)
     match (ev, s.mode) {
-        (Event::PhoneMedia(true), Mode::Relay) if s.pc_playing && !state.phone_playing => out.push(Action::PausePc),
-        (Event::PcMedia(true), Mode::Relay) if s.phone_playing && !state.pc_playing => out.push(Action::PausePhone),
+        // Mezcla (2026-12-11): con el relay vivo, lo del cel y lo de la PC suenan a la vez; nadie pausa al otro.
         (Event::PcMedia(true), Mode::Hold) if !state.pc_playing => out.push(Action::PausePc),
         _ => {}
     }
