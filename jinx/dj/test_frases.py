@@ -25,3 +25,10 @@ assert [t["title"] for t in got] == ["Nueva", "Ausencia"], got
 _, got = server.parse_model(raw, {"recent": old, "skipped": [], "request": ""})
 assert [t["title"] for t in got] == ["Nueva"], got
 print("artist ok")
+
+# the first pick is exempt only when the request names its title, typos allowed; a mood does not bring back a skipped song
+for request, kept in (("pon the one thet got away", True), ("algo tranqui", False)):
+    raw = json.dumps({"intro": "va", "tracks": [{"title": "The One That Got Away", "artist": "Katy Perry"}, {"title": "Nueva", "artist": "Otro"}]})
+    _, got = server.parse_model(raw, {"recent": [{"title": "The One That Got Away", "artist": "Katy Perry"}], "skipped": [], "request": request})
+    assert (got[0]["title"] != "Nueva") is kept, (request, got)
+print("title ok")

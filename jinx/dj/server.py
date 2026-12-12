@@ -599,6 +599,13 @@ def _named(request: str, artist: str) -> bool:
     return any(name and " %s " % name in said for name in (_key(a, "")[0] for a in artist.split(",")))
 
 
+def _titled(request: str, title: str) -> bool:
+    """Most of the title's words are in the request, typos and "pon…" around them allowed (same rule as the phone)."""
+    said = set(_key(request, "")[0].split())
+    words = _key(re.sub(r"\(.*?\)|\[.*?\]", "", title).split(" - ")[0], "")[0].split()
+    return bool(words) and sum(w in said for w in words) >= (len(words) * 2 + 2) // 3
+
+
 def parse_model(raw: str, req: dict) -> tuple[str, list[dict]]:
     start, end = raw.find("{"), raw.rfind("}")
     data = json.loads(raw[start:end + 1]) if 0 <= start < end else None  # JSONDecodeError is a ValueError
@@ -615,7 +622,8 @@ def parse_model(raw: str, req: dict) -> tuple[str, list[dict]]:
     for n, song in enumerate(_songs(data.get("tracks"), 24)):
         key = _key(song["title"], song["artist"])
         # the first song of an asked block is the one asked for: it plays even if it sounded lately, and the intro names it
-        if key not in seen or (req.get("request") and (n == 0 or _named(req["request"], song["artist"]))):
+        asked = req.get("request") and (_named(req["request"], song["artist"]) or (n == 0 and _titled(req["request"], song["title"])))
+        if key not in seen or asked:
             seen.add(key)
             tracks.append({**song, **({"fact": said[key][0], "tone": said[key][1]} if key in said else {})})
     if not tracks:

@@ -62,11 +62,11 @@ class Cadena(unittest.TestCase):
             return "pensando..."
         def bueno(p):
             usados.append(3)
-            return respuesta([{"title": "A", "artist": "B"}])
+            return respuesta(canciones(4))
         def de_pago(p):
             usados.append(4)
         bloque = self.dj(caido, basura, bueno, de_pago).block(PEDIDO)
-        self.assertEqual(bloque["tracks"], [{"title": "A", "artist": "B"}])
+        self.assertEqual([x["title"] for x in bloque["tracks"]], ["T0", "T1", "T2", "T3"])
         self.assertEqual(usados, [1, 2, 3], "el de pago ni se llama")
 
     def test_la_cadena_solo_usa_proveedores_con_llave_y_en_orden(self):
@@ -205,7 +205,7 @@ class Camino(unittest.TestCase):
         req = s.clean_request({**PEDIDO, "facts": True, "recent": [], "skipped": []})
         pistas = canciones(9)
         pistas[1]["fact"] = "Fue la primera canción regional en llegar al #1 global."
-        pistas[4]["fact"] = "Salió en 2023 en el disco Pa Las Baby's Y Los Beby's."
+        pistas[4]["fact"] = "La grabaron de madrugada y dejaron la risa del final."
         pistas[7]["fact"] = "Un éxito masivo en redes."
         _, tracks = s.parse_model(respuesta(pistas), req)
         self.assertEqual([i for i, t in enumerate(tracks) if "fact" in t], [4])
@@ -223,6 +223,8 @@ class Camino(unittest.TestCase):
         con = [t for t in bloque["tracks"] if "fact_text" in t]
         self.assertEqual([t["title"] for t in con], ["T2"])
         self.assertTrue(con[0]["fact_audio"].startswith("/audio/"))
+        self.assertEqual(dichas, [], "la voz no se hace hasta que el cel la pide")
+        dj.make_pending(con[0]["fact_audio"].rsplit("/", 1)[1])
         self.assertIn("[calm] dato 2", dichas)
         corto = s.Dj(Path(d.name) / "b", lambda p: respuesta(canciones(6, datos={2})), tts, daily_cap=5, today=lambda: "2026-12-05")
         self.assertFalse(any("fact_text" in t for t in corto.block({**PEDIDO, "facts": True, "recent": [], "skipped": []})["tracks"]))
@@ -252,8 +254,11 @@ class Voz(unittest.TestCase):
         self.assertIsNone(self.dj().speak("c" * 20), "el gasto sobrevive a un reinicio")
 
     def test_si_la_voz_falla_el_bloque_sale_igual(self):
-        bloque = self.dj(falla=True).block(PEDIDO)
-        self.assertIsNone(bloque["audio_url"])
+        dj = self.dj(falla=True)
+        bloque = dj.block(PEDIDO)
+        digest = bloque["audio_url"].rsplit("/", 1)[1]
+        dj.make_pending(digest)
+        self.assertFalse(dj.audio_path(digest).exists())
         self.assertEqual(bloque["tracks"], [{"title": "A", "artist": "B"}])
 
 
