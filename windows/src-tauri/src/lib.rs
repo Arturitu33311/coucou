@@ -1404,10 +1404,57 @@ fn open_settings_window(app: AppHandle, page: Option<String>) {
     show_hub(&app, Some(page.as_deref().unwrap_or("general")));
 }
 
+const SOLO_AUDIO_ARG: &str = "--solo-audio";
+
+/// `coucou --solo-audio`: only the audio relay (laptop sound to the phone's headphones), with no island, windows,
+/// web views, voice model, Jinx or hooks. It is what runs in game mode: a few MB and ~0 % CPU instead of ~1.3 GB.
+fn solo_audio_requested() -> bool {
+    std::env::args().any(|a| a == SOLO_AUDIO_ARG)
+}
+
+/// `coucou --game`: what runs while playing. The relay, the music player on the wallpaper (the desktop player with its
+/// video) and the phone link stay; the island, the Hub, Mochi, dictation and the voice model, notes, Jinx and the
+/// integrations do not. Far lighter than the full Coucou, and the desktop still looks the same.
+fn game_requested() -> bool {
+    std::env::args().any(|a| a == "--game")
+}
+
+fn run_solo_audio(loaded: &settings::Settings) {
+    // Another relay (a full Coucou, or a second solo one) already owns the audio socket: leave it alone.
+    #[cfg(target_os = "linux")]
+    if let Some(sock) = audiolink::socket_path() {
+        if std::os::unix::net::UnixStream::connect(&sock).is_ok() {
+            eprintln!("[coucou] --solo-audio: the audio relay is already running ({})", sock.display());
+            return;
+        }
+    }
+    if !loaded.audiolink_enabled {
+        eprintln!("[coucou] --solo-audio: audiolinkEnabled is off in settings; nothing to do");
+        return;
+    }
+    // No windows at all: without them no WebKit process is ever started.
+    let mut context = tauri::generate_context!();
+    context.config_mut().app.windows.clear();
+    let enabled = loaded.audiolink_enabled;
+    tauri::Builder::default()
+        .setup(move |app| {
+            log::line(format!("--- Coucou {} started (solo audio relay) ---", env!("CARGO_PKG_VERSION")));
+            audiolink::sync_enabled(app.handle(), enabled);
+            Ok(())
+        })
+        .build(context)
+        .expect("error while building Coucou (solo audio)")
+        .run(|_app, _event| {});
+}
+
 pub fn run() {
     platform::prepare_environment();
     let loaded = settings::load();
     i18n::set_picked(&loaded.language);
+    if solo_audio_requested() {
+        return run_solo_audio(&loaded);
+    }
+    let lean = game_requested();
     let gate = Arc::new(PollGate::new());
 
     let mut builder = tauri::Builder::default()
@@ -1677,13 +1724,15 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             app.manage(phone_link::PhoneLink::new(handle.clone()));
-            tray::build(&handle)?;
-            // Before the island: see create_settings_window.
-            create_settings_window(&handle);
-            // Same rule for Mochi's desktop window and the dictation pill.
-            desktop::setup(&handle);
-            flow::setup(&handle);
-            notes::setup(&handle);
+            if !lean {
+                tray::build(&handle)?;
+                // Before the island: see create_settings_window.
+                create_settings_window(&handle);
+                // Same rule for Mochi's desktop window and the dictation pill.
+                desktop::setup(&handle);
+                flow::setup(&handle);
+                notes::setup(&handle);
+            }
 
             if let Some(win) = island::window(&handle) {
                 // Where Tauri takes the drop itself (Linux), its paths are the
@@ -1706,12 +1755,25 @@ pub fn run() {
                 island::refresh_click_through(&handle, &gate);
             }
             gate.set_active(true);
-            island::spawn_cursor_poll(handle.clone(), gate.clone());
-            #[cfg(target_os = "linux")]
-            island::spawn_gaze_poll(handle.clone(), gate.clone());
+            if !lean {
+                island::spawn_cursor_poll(handle.clone(), gate.clone());
+                #[cfg(target_os = "linux")]
+                island::spawn_gaze_poll(handle.clone(), gate.clone());
+            }
 
             log::line(format!("--- Coucou {} started ---", env!("CARGO_PKG_VERSION")));
             hooks::ensure_hook_exe(&handle);
+            if lean {
+                // Game mode: only the player, the music it reads, the relay and the phone link.
+                phone_link::start_if_enabled(&handle);
+                music::sync_enabled(&handle, true);
+                audiolink::sync_enabled(&handle, loaded.audiolink_enabled);
+                desktop_player::visibility::start(handle.clone());
+                #[cfg(target_os = "linux")]
+                sysstate::start(&handle);
+                log::line("game mode: lean Coucou (player + audio relay)");
+                return Ok(());
+            }
             pipe::start(handle.clone());
             phone_link::start_if_enabled(&handle);
             integrations::start(handle.clone());
@@ -1751,7 +1813,14 @@ pub fn run() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build({
+            let mut context = tauri::generate_context!();
+            if lean {
+                // No island window: it is what loads the whole island page (and a web process) for nothing.
+                context.config_mut().app.windows.retain(|w| w.label != island::WINDOW_LABEL);
+            }
+            context
+        })
         .expect("error while building Coucou")
         .run(|app, event| {
             // Withdraw the phone link's announcement on the local network before the process ends.

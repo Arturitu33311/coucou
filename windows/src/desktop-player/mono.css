@@ -122,3 +122,14 @@ html:not(.has-video):not(.has-wallpaper) #dp.immersive.has-art .dp-kinetic { jus
 
 .dp-btn-dj { font: 700 14px/1 sans-serif; letter-spacing: 0.12em; }
 .dp-btn-dj:disabled { opacity: 0.5; }
+
+/* Text readable on any wallpaper (light or dark): white fill, black outline. The outline is a ring of
+   text-shadows (works on every WebKit) plus a stroke painted under the fill where paint-order exists. */
+.dp-date, .dp-recents-title, .dp-bar-title, .dp-bar-sub, .dp-bar-time, .dp-recent-title, .dp-recent-sub,
+.dp-src-btn, .dp-gauge-num, .dp-gauge-text, .dp-gauge-state, .dp-gauge-net, .dp-kinetic, .dp-kinetic * {
+  color: #fff;
+  -webkit-text-stroke: 3px #000;
+  paint-order: stroke fill;
+  text-shadow: 0 0 2px #000, 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000;
+}
+.dp-src-btn.active, .dp-search-login-btn { -webkit-text-stroke: 0; text-shadow: none; color: #000; }

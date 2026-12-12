@@ -7,7 +7,6 @@
 
 import type { RGB } from "./scene";
 import { replay } from "./motion";
-import { css, mix } from "./scene";
 
 /** The wallpaper's clock face. */
 export const CLOCK_FACE = '"Oswald","DejaVu Sans Condensed","Arial Narrow","Liberation Sans Narrow",sans-serif';
@@ -81,18 +80,16 @@ export class Clock {
       g.font = `bold ${size}px ${CLOCK_FACE}`;
       g.lineJoin = "round";
       if (fill) {
-        const gr = g.createLinearGradient(0, -asc / SY, 0, 0);
-        gr.addColorStop(0, css(mix(col, [255, 255, 255], 0.75), 0.95));
-        gr.addColorStop(0.6, css(col, 0.62));
-        gr.addColorStop(1, css(col, 0.3));
-        g.fillStyle = gr;
-        g.fillText(text, 0, 0);
-        g.lineWidth = 3.4 / SY;
-        g.strokeStyle = css(mix(col, [255, 255, 255], 0.25), 0.96);
+        // white fill, black outline: readable on light and dark wallpapers alike. The outline goes under the
+        // fill (stroke first, thick) so the digits keep their full width; `col` only tints the echo now.
+        g.lineWidth = 6 / SY;
+        g.strokeStyle = "rgba(0,0,0,0.95)";
         g.strokeText(text, 0, 0);
+        g.fillStyle = "#fff";
+        g.fillText(text, 0, 0);
       } else {
-        g.lineWidth = 1.8 / SY;
-        g.strokeStyle = css(col, 0.32);
+        g.lineWidth = 2.4 / SY;
+        g.strokeStyle = "rgba(0,0,0,0.55)";
         g.strokeText(text, 0, 0);
       }
       g.restore();
