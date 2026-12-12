@@ -34,7 +34,7 @@
       ]
     },
     {
-      "name": "phone_video_pauses_pc",
+      "name": "phone_video_and_pc_mix",
       "steps": [
         {
           "event": {
@@ -77,14 +77,12 @@
             "playing": true
           },
           "mode": "relay",
-          "actions": [
-            "pause_pc"
-          ]
+          "actions": []
         }
       ]
     },
     {
-      "name": "pc_music_pauses_phone",
+      "name": "pc_music_and_phone_mix",
       "steps": [
         {
           "event": {
@@ -127,9 +125,7 @@
             "playing": true
           },
           "mode": "relay",
-          "actions": [
-            "pause_phone"
-          ]
+          "actions": []
         }
       ]
     },
@@ -555,7 +551,7 @@
       ]
     },
     {
-      "name": "a_repeated_phone_start_does_not_pause_again",
+      "name": "repeated_phone_start_pauses_nothing",
       "steps": [
         {
           "event": {
@@ -598,9 +594,7 @@
             "playing": true
           },
           "mode": "relay",
-          "actions": [
-            "pause_pc"
-          ]
+          "actions": []
         },
         {
           "event": {
@@ -624,14 +618,12 @@
             "playing": true
           },
           "mode": "relay",
-          "actions": [
-            "pause_pc"
-          ]
+          "actions": []
         }
       ]
     },
     {
-      "name": "a_repeated_pc_start_does_not_pause_the_phone_again",
+      "name": "repeated_pc_start_pauses_nothing",
       "steps": [
         {
           "event": {
@@ -674,9 +666,7 @@
             "playing": true
           },
           "mode": "relay",
-          "actions": [
-            "pause_phone"
-          ]
+          "actions": []
         },
         {
           "event": {
