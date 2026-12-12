@@ -593,6 +593,12 @@ def _tone(item: dict) -> str:
     return item.get("tone") if item.get("tone") in FACT_TONES else "calm"
 
 
+def _named(request: str, artist: str) -> bool:
+    """The request names one of the song's artists: theirs come back even if they sounded lately."""
+    said = " %s " % _key(request, "")[0]
+    return any(name and " %s " % name in said for name in (_key(a, "")[0] for a in artist.split(",")))
+
+
 def parse_model(raw: str, req: dict) -> tuple[str, list[dict]]:
     start, end = raw.find("{"), raw.rfind("}")
     data = json.loads(raw[start:end + 1]) if 0 <= start < end else None  # JSONDecodeError is a ValueError
@@ -609,7 +615,7 @@ def parse_model(raw: str, req: dict) -> tuple[str, list[dict]]:
     for n, song in enumerate(_songs(data.get("tracks"), 24)):
         key = _key(song["title"], song["artist"])
         # the first song of an asked block is the one asked for: it plays even if it sounded lately, and the intro names it
-        if key not in seen or (n == 0 and req.get("request")):
+        if key not in seen or (req.get("request") and (n == 0 or _named(req["request"], song["artist"]))):
             seen.add(key)
             tracks.append({**song, **({"fact": said[key][0], "tone": said[key][1]} if key in said else {})})
     if not tracks:
