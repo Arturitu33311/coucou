@@ -1004,6 +1004,14 @@ class Dj:
                 pass
         self.context = context
         self.context_until = time.monotonic() + CONTEXT_TTL_S
+        try:  # lo lee ~/.hermes/scripts/estado_alan.py (jugando / en clase / en llamada de PC), sin ssh a la laptop
+            dest = Path.home() / ".hermes" / "state" / "pc_contexto.json"
+            tmp = dest.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"ts": time.time(), "game": game, "call": bool(context.get("call")),
+                                       "doing": context.get("doing"), "minutes": context.get("minutes")}))
+            os.replace(tmp, dest)
+        except Exception:  # noqa: BLE001 — esto nunca debe romper al DJ
+            pass
 
     def _in_call(self) -> bool:
         return time.monotonic() < self.context_until and bool(self.context.get("call"))
