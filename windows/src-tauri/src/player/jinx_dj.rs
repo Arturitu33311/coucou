@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{history, mpv, ytmusic, Item, Kind};
+use super::{history, mpv, warm, ytmusic, Item, Kind};
 
 /// The same address the PC reporter (jinx-juegos) uses; `DJ_URL` overrides it.
 const URL: &str = "https://server.tail3dac6b.ts.net:8940";
@@ -101,6 +101,8 @@ async fn block(request: &str, continuing: bool, avoid: &[(String, String)]) -> R
     if items.is_empty() {
         return Err("none of the DJ's songs was found".into());
     }
+    // the first one is looked up while her words are fetched
+    warm::ahead(vec![items[0].id.clone()], || true);
     Ok(Block { items, intro: v["audio_url"].as_str().map(str::to_string) })
 }
 
@@ -166,33 +168,66 @@ pub async fn start(request: String) -> Result<(), String> {
     token().await?;
     tauri::async_runtime::spawn(filler());
     let first = block(&request, false, &played()).await?;
-    let count = first.items.len();
+    let items = first.items.clone();
     let seq = super::play_list(first.items).await?;
     let intro = voice(first.intro).await;
     if let Some(file) = intro {
         tauri::async_runtime::spawn(say(file));
     }
-    tauri::async_runtime::spawn(carry_on(seq, request, count));
+    tauri::async_runtime::spawn(carry_on(seq, request, items));
     Ok(())
 }
 
-async fn carry_on(seq: u64, request: String, mut count: usize) {
+/// The next block is asked for when this many songs of the queue are left, the one playing included.
+const ASK_WHEN_LEFT: usize = 2;
+
+type Ahead = tauri::async_runtime::JoinHandle<Result<Block, String>>;
+
+/// Asks for the next block, without the songs already queued; a failure is tried once more.
+fn ask_next(request: &str, queued: &[(String, String)]) -> Ahead {
+    let request = request.to_string();
+    let avoid: Vec<(String, String)> = queued.iter().rev().cloned().chain(played()).collect();
+    tauri::async_runtime::spawn(async move {
+        match block(&request, true, &avoid).await {
+            Ok(b) => Ok(b),
+            Err(e) => {
+                crate::log::line(format!("dj: next block failed, trying again: {e}"));
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                block(&request, true, &avoid).await
+            }
+        }
+    })
+}
+
+fn names(items: &[Item]) -> Vec<(String, String)> {
+    items.iter().map(|i| (i.title.clone(), i.subtitle.clone())).collect()
+}
+
+async fn carry_on(seq: u64, request: String, first: Vec<Item>) {
+    let mut count = first.len();
+    let mut queued = names(&first);
+    let mut ahead: Option<Ahead> = None;
     loop {
-        // wait for the last song of what is queued
+        // wait until the queue is running out
         let mut reached = false;
         mpv::watch_position(|pos| {
             if !super::still(seq) {
                 return false;
             }
-            reached = usize::try_from(pos).is_ok_and(|p| p + 1 >= count);
+            reached = usize::try_from(pos).is_ok_and(|p| p + ASK_WHEN_LEFT >= count);
             !reached
         })
         .await;
         if !reached || !super::still(seq) {
             return;
         }
-        let next = match block(&request, true, &played()).await {
-            Ok(b) => b,
+        let asked = ahead.take().unwrap_or_else(|| ask_next(&request, &queued));
+        let next = match asked.await {
+            Ok(Ok(b)) => b,
+            Ok(Err(e)) => {
+                crate::log::line(format!("dj: no next block: {e}"));
+                return;
+            }
             Err(e) => {
                 crate::log::line(format!("dj: no next block: {e}"));
                 return;
@@ -206,13 +241,21 @@ async fn carry_on(seq: u64, request: String, mut count: usize) {
         // her words come with the block's first song, and each of its songs goes into the history
         let (start, items) = (count, next.items);
         count += items.len();
+        queued.extend(names(&items));
         let mut intro = intro;
         let mut last = 0;
         mpv::watch_position(|pos| {
             if !super::still(seq) {
                 return false;
             }
-            let Some(i) = usize::try_from(pos).ok().and_then(|p| p.checked_sub(start)) else { return true };
+            let Ok(p) = usize::try_from(pos) else { return true };
+            // the two after the one playing: play and skip do not wait for their stream
+            let coming = (p + 1).saturating_sub(start);
+            warm::ahead(items.iter().skip(coming).take(2).map(|i| i.id.clone()).collect(), move || super::still(seq));
+            if ahead.is_none() && p + ASK_WHEN_LEFT >= count {
+                ahead = Some(ask_next(&request, &queued));
+            }
+            let Some(i) = p.checked_sub(start) else { return true };
             if let Some(item) = items.get(i) {
                 super::remember(item.clone());
                 last = i;
