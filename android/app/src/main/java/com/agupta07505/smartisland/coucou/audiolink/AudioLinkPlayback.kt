@@ -18,11 +18,14 @@ fun playbackPlan(queuedMs: Int, started: Boolean, maxQueueMs: Int = MAX_QUEUE_MS
     else -> PlaybackAction.Play
 }
 
-const val PREBUFFER_MS = 60
+const val PREBUFFER_MS = 30
 const val MAX_QUEUE_MS = 200
 
-/** How much sound the speaker's buffer holds (and so about the delay it adds) unless the system needs more. */
-const val BUFFER_MS = 120
+/**
+ * How much sound the speaker's buffer holds (and so about the delay it adds) unless the system needs more. It was 120 ms;
+ * the tuner below grows it by itself after real cuts, so a good network keeps the saving (2026-12-17, TV through the relay).
+ */
+const val BUFFER_MS = 60
 
 /** The buffer to ask the system for, given the smallest it accepts (in ms). */
 fun trackBufferMs(minBufferMs: Int): Int = maxOf(minBufferMs, BUFFER_MS)
