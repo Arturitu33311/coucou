@@ -111,7 +111,7 @@ pub fn bluez_disconnect(mac: &str) -> Result<(), String> {
 // to the phone like everything else. Outside the relay the TV is *blocked* in BlueZ, so it cannot connect and the computer
 // never plays the TV's sound on its own speakers. The TV is paired and trusted by hand once.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 /// Bumped by every allow/block: an older "keep trying to connect" loop sees it changed and stops.
@@ -122,6 +122,9 @@ static TV_LOCK: Mutex<()> = Mutex::new(());
 static TV_ALLOWED: Mutex<Option<String>> = Mutex::new(None);
 const TV_CONNECT_TRIES: u32 = 12;
 const TV_CONNECT_EVERY: Duration = Duration::from_secs(8);
+
+/// True while the allowed TV is connected: the relay then never stops streaming (see `SilenceGate::pass_or_keep`).
+pub static TV_LIVE: AtomicBool = AtomicBool::new(false);
 
 /// The address last allowed, if the relay has not blocked it since.
 pub fn tv_allowed() -> Option<String> {
@@ -136,6 +139,17 @@ pub fn tv_allow(mac: &str) {
     let mac = mac.to_string();
     *TV_ALLOWED.lock().unwrap() = Some(mac.clone());
     let gen = TV_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let watched = mac.clone();
+    std::thread::spawn(move || {
+        // Whether the TV is connected, every few seconds, until this allow is replaced.
+        while TV_GEN.load(Ordering::SeqCst) == gen {
+            let up = bluetoothctl(&["info", &watched], Duration::from_secs(5)).map(|t| parse_info(&t).connected).unwrap_or(false);
+            if TV_GEN.load(Ordering::SeqCst) == gen {
+                TV_LIVE.store(up, Ordering::Relaxed);
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
     std::thread::spawn(move || {
         {
             let _turn = TV_LOCK.lock().unwrap();
@@ -178,6 +192,7 @@ pub fn tv_block(mac: &str, wait: bool) {
         return;
     }
     TV_GEN.fetch_add(1, Ordering::SeqCst);
+    TV_LIVE.store(false, Ordering::Relaxed);
     let work = move || {
         let _turn = TV_LOCK.lock().unwrap();
         for m in &targets {

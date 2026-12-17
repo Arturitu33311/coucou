@@ -353,6 +353,18 @@ impl SilenceGate {
         SilenceGate { quiet: 0 }
     }
 
+    /// Like `pass`, but with `keep_open` the silence goes on being sent without end. A TV that is connected plays short
+    /// sounds with gaps; a stream that stops for over 400 ms makes the phone start its speaker over (stop, flush, play), and
+    /// that cold start over Bluetooth is a pop at every sound. A steady stream of silence keeps the speaker running.
+    pub fn pass_or_keep(&mut self, chunk: &[u8], keep_open: bool) -> bool {
+        let sent = self.pass(chunk);
+        if keep_open {
+            self.quiet = self.quiet.min(SILENCE_TAIL);
+            return true;
+        }
+        sent
+    }
+
     /// True when this chunk should be sent.
     pub fn pass(&mut self, chunk: &[u8]) -> bool {
         if is_silent(chunk) {
@@ -745,7 +757,7 @@ fn start_capture() {
             if let Some(playing) = watch.feed(started.elapsed().as_millis() as u64, !is_silent(&chunk) && !own_sound_now(), crate::audiolink_players::non_mirror_playing) {
                 send_event(Event::PcMedia(playing));
             }
-            if gate.pass(&chunk) {
+            if gate.pass_or_keep(&chunk, crate::audiolink_bt::TV_LIVE.load(std::sync::atomic::Ordering::Relaxed)) {
                 let mut out = chunk;
                 leveler.process(&mut out);
                 send_frame(encode(FrameKind::Audio, &out));
@@ -936,6 +948,21 @@ mod tests {
         // A pause or a swap prompt still gets through while audio is backed up.
         let control = (0..CONTROL_RESERVE).take_while(|_| tx.try_send(vec![1]).is_ok()).count();
         assert_eq!(control, CONTROL_RESERVE);
+    }
+
+    #[test]
+    fn with_a_tv_connected_the_silence_keeps_flowing() {
+        let quiet = [0u8; 3840];
+        let mut gate = SilenceGate::new();
+        // Normal: a tail of one second, then nothing is sent.
+        assert!((0..SILENCE_TAIL).all(|_| gate.pass_or_keep(&quiet, false)));
+        assert!(!gate.pass_or_keep(&quiet, false));
+        // TV connected: it never stops, and a sound after any pause still gets its own tail.
+        let mut gate = SilenceGate::new();
+        assert!((0..SILENCE_TAIL * 20).all(|_| gate.pass_or_keep(&quiet, true)));
+        let loud = [1u8, 1, 1, 1];
+        assert!(gate.pass_or_keep(&loud, true));
+        assert!(gate.pass_or_keep(&quiet, false));
     }
 
     #[test]
