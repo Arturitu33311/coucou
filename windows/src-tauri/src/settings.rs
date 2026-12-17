@@ -123,6 +123,11 @@ pub struct Settings {
     /// Send what plays here to the phone's headphones through a second, audio-only ssh key (off until turned on).
     #[serde(default)]
     pub audiolink_enabled: bool,
+    /// Bluetooth address of a TV (or any A2DP source) that may send its sound to this computer while the audio relay is
+    /// on, so it comes out of the phone's headphones too. Empty (the default) = off. The TV must be paired and trusted
+    /// once by hand; outside the relay it is blocked, so it can only connect while the headphones are on the phone.
+    #[serde(default)]
+    pub audiolink_tv: String,
     /// Music handoff: when you have been on the phone for a while, offer to carry what plays here to it.
     /// "off", "ask" (a card on the phone; nothing happens until you tap it) or "auto" (also frees the
     /// headphones by itself once the offer is out). Off until turned on.
@@ -349,6 +354,7 @@ impl Default for Settings {
             notification_peek: false,
             remote_enabled: false,
             audiolink_enabled: false,
+            audiolink_tv: String::new(),
             music_handoff: default_handoff(),
             handoff_dwell_s: default_handoff_dwell(),
             mic_indicator: true,
@@ -671,6 +677,7 @@ mod tests {
   "notificationPeek": true,
   "remoteEnabled": true,
   "audiolinkEnabled": true,
+  "audiolinkTv": "AA:BB:CC:DD:EE:FF",
   "musicHandoff": "off",
   "handoffDwellS": 90,
   "micIndicator": false,
@@ -1213,6 +1220,7 @@ mod tests {
                 "notificationPeek",
                 "remoteEnabled",
                 "audiolinkEnabled",
+                "audiolinkTv",
                 "musicHandoff",
                 "handoffDwellS",
                 "micIndicator",

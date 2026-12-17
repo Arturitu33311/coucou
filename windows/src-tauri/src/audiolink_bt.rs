@@ -106,8 +106,64 @@ pub fn bluez_disconnect(mac: &str) -> Result<(), String> {
     }
 }
 
+// ── a TV (or any A2DP source) that joins the relay ─────────────────────────────
+// The computer is a Bluetooth speaker for the TV while the relay is on: the sound lands in the relay's silent sink and goes
+// to the phone like everything else. Outside the relay the TV is *blocked* in BlueZ, so it cannot connect and the computer
+// never plays the TV's sound on its own speakers. The TV is paired and trusted by hand once.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Bumped by every allow/block: an older "keep trying to connect" loop sees it changed and stops.
+static TV_GEN: AtomicU32 = AtomicU32::new(0);
+const TV_CONNECT_TRIES: u32 = 12;
+const TV_CONNECT_EVERY: Duration = Duration::from_secs(8);
+
+/// Lets the TV connect (and tries to connect to it for a while, in case it waits to be called). Returns at once.
+pub fn tv_allow(mac: &str) {
+    if !is_mac(mac) {
+        return;
+    }
+    let mac = mac.to_string();
+    let gen = TV_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        let _ = bluetoothctl(&["power", "on"], Duration::from_secs(8));
+        let _ = bluetoothctl(&["unblock", &mac], Duration::from_secs(8));
+        for _ in 0..TV_CONNECT_TRIES {
+            if TV_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            let connected = bluetoothctl(&["info", &mac], Duration::from_secs(5)).map(|t| parse_info(&t).connected).unwrap_or(false);
+            if connected {
+                return;
+            }
+            let _ = bluetoothctl(&["connect", &mac], Duration::from_secs(15));
+            std::thread::sleep(TV_CONNECT_EVERY);
+        }
+    });
+}
+
+/// Blocks the TV, which also drops it if it is connected. Returns at once.
+pub fn tv_block(mac: &str) {
+    if !is_mac(mac) {
+        return;
+    }
+    let mac = mac.to_string();
+    TV_GEN.fetch_add(1, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let _ = bluetoothctl(&["block", &mac], Duration::from_secs(8));
+        let _ = bluetoothctl(&["disconnect", &mac], Duration::from_secs(8));
+    });
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_tv_calls_ignore_an_address_that_is_not_one() {
+        // Nothing is run and nothing panics: only a well-formed address ever reaches bluetoothctl.
+        super::tv_allow("not-a-mac; rm -rf");
+        super::tv_block("");
+    }
+
     use super::*;
 
     const INFO_HEADSET: &str = "Device AC:BF:71:A1:21:71 (public)\n\

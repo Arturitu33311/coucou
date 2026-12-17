@@ -264,6 +264,8 @@ export interface Settings {
   remoteEnabled: boolean;
   /** Send what plays on this computer to the phone's headphones, through a second audio-only ssh key (off until turned on). */
   audiolinkEnabled: boolean;
+  /** Bluetooth address of a TV whose sound may join the relay while it is on (empty = off). */
+  audiolinkTv: string;
   /** Carry the music to the phone you moved to: "off", "ask" (a card on the phone) or "auto" (also frees the headphones). */
   musicHandoff: "off" | "ask" | "auto";
   /** Seconds on the phone (and away from this computer) before the music is offered to it. */
@@ -369,6 +371,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notificationPeek: false,
   remoteEnabled: false,
   audiolinkEnabled: false,
+  audiolinkTv: "",
   musicHandoff: "off",
   handoffDwellS: 90,
   micIndicator: true,

@@ -664,8 +664,14 @@ fn apply(_app: &AppHandle, action: Action) {
             }
             sink::stop_watchdog();
         }
-        Action::RelayStart => start_capture(),
-        Action::RelayStop => stop_capture(),
+        Action::RelayStart => {
+            start_capture();
+            tv_follows_relay(true);
+        }
+        Action::RelayStop => {
+            stop_capture();
+            tv_follows_relay(false);
+        }
         // Off the engine thread: a player that does not answer must not hold up the stream.
         Action::PausePc => {
             std::thread::spawn(|| {
@@ -677,6 +683,21 @@ fn apply(_app: &AppHandle, action: Action) {
         Action::PausePhone => {
             send_control(crate::audiolink_wire::encode(crate::audiolink_wire::FrameKind::PausePhone, &[]));
         }
+    }
+}
+
+/// The TV in settings (if any) may connect only while the relay runs.
+#[cfg(target_os = "linux")]
+fn tv_follows_relay(on: bool) {
+    let tv = crate::settings::load().audiolink_tv;
+    if tv.is_empty() {
+        return;
+    }
+    crate::log::line(format!("audiolink: TV {tv} {}", if on { "allowed" } else { "blocked" }));
+    if on {
+        crate::audiolink_bt::tv_allow(&tv);
+    } else {
+        crate::audiolink_bt::tv_block(&tv);
     }
 }
 
@@ -770,6 +791,8 @@ async fn serve(app: AppHandle) {
     };
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     log::line("audiolink: ready");
+    // Until the relay runs the TV stays out (a Coucou that died with the relay on would have left it connected).
+    tv_follows_relay(false);
     let uid = unsafe { libc::getuid() };
     loop {
         let Ok((stream, _)) = listener.accept().await else {
