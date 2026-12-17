@@ -690,16 +690,29 @@ fn apply(_app: &AppHandle, action: Action) {
 #[cfg(target_os = "linux")]
 fn tv_follows_relay(on: bool) {
     let tv = crate::settings::load().audiolink_tv;
-    if tv.is_empty() {
-        return;
-    }
-    crate::log::line(format!("audiolink: TV {tv} {}", if on { "allowed" } else { "blocked" }));
     if on {
+        if tv.is_empty() {
+            return;
+        }
+        crate::log::line(format!("audiolink: TV {tv} allowed"));
         crate::audiolink_bt::tv_allow(&tv);
     } else {
-        crate::audiolink_bt::tv_block(&tv);
+        // Also blocks an address that was allowed before the setting changed.
+        crate::audiolink_bt::tv_block(&tv, false);
+        if !tv.is_empty() {
+            crate::log::line(format!("audiolink: TV {tv} blocked"));
+        }
     }
 }
+
+/// On the way out: the TV must not stay connected to a computer that no longer relays. Waits for it.
+#[cfg(target_os = "linux")]
+pub fn tv_block_on_exit() {
+    crate::audiolink_bt::tv_block(&crate::settings::load().audiolink_tv, true);
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn tv_block_on_exit() {}
 
 /// Reads the silent sink's monitor and hands 20 ms chunks to the phone, on its own thread.
 #[cfg(target_os = "linux")]

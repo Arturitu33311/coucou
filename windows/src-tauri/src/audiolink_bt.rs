@@ -112,11 +112,21 @@ pub fn bluez_disconnect(mac: &str) -> Result<(), String> {
 // never plays the TV's sound on its own speakers. The TV is paired and trusted by hand once.
 
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 
 /// Bumped by every allow/block: an older "keep trying to connect" loop sees it changed and stops.
 static TV_GEN: AtomicU32 = AtomicU32::new(0);
+/// Held across "is my turn still current?" and the bluetoothctl call that follows, so the last request always wins.
+static TV_LOCK: Mutex<()> = Mutex::new(());
+/// The address that was actually allowed (the setting may change meanwhile): that one is blocked again.
+static TV_ALLOWED: Mutex<Option<String>> = Mutex::new(None);
 const TV_CONNECT_TRIES: u32 = 12;
 const TV_CONNECT_EVERY: Duration = Duration::from_secs(8);
+
+/// The address last allowed, if the relay has not blocked it since.
+pub fn tv_allowed() -> Option<String> {
+    TV_ALLOWED.lock().unwrap().clone()
+}
 
 /// Lets the TV connect (and tries to connect to it for a while, in case it waits to be called). Returns at once.
 pub fn tv_allow(mac: &str) {
@@ -124,35 +134,62 @@ pub fn tv_allow(mac: &str) {
         return;
     }
     let mac = mac.to_string();
+    *TV_ALLOWED.lock().unwrap() = Some(mac.clone());
     let gen = TV_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
-        let _ = bluetoothctl(&["power", "on"], Duration::from_secs(8));
-        let _ = bluetoothctl(&["unblock", &mac], Duration::from_secs(8));
-        for _ in 0..TV_CONNECT_TRIES {
+        {
+            let _turn = TV_LOCK.lock().unwrap();
             if TV_GEN.load(Ordering::SeqCst) != gen {
                 return;
             }
-            let connected = bluetoothctl(&["info", &mac], Duration::from_secs(5)).map(|t| parse_info(&t).connected).unwrap_or(false);
-            if connected {
-                return;
+            let _ = bluetoothctl(&["power", "on"], Duration::from_secs(8));
+            let _ = bluetoothctl(&["unblock", &mac], Duration::from_secs(8));
+        }
+        for _ in 0..TV_CONNECT_TRIES {
+            {
+                let _turn = TV_LOCK.lock().unwrap();
+                if TV_GEN.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                let connected = bluetoothctl(&["info", &mac], Duration::from_secs(5)).map(|t| parse_info(&t).connected).unwrap_or(false);
+                if connected {
+                    return;
+                }
+                let _ = bluetoothctl(&["connect", &mac], Duration::from_secs(15));
             }
-            let _ = bluetoothctl(&["connect", &mac], Duration::from_secs(15));
             std::thread::sleep(TV_CONNECT_EVERY);
         }
     });
 }
 
-/// Blocks the TV, which also drops it if it is connected. Returns at once.
-pub fn tv_block(mac: &str) {
-    if !is_mac(mac) {
+/// Blocks `mac` (which also drops it if connected) and whichever address was allowed before. Does the work on the
+/// calling thread when `wait` is set (the process is about to end), otherwise on its own thread.
+pub fn tv_block(mac: &str, wait: bool) {
+    let mut targets: Vec<String> = Vec::new();
+    if is_mac(mac) {
+        targets.push(mac.to_string());
+    }
+    if let Some(old) = TV_ALLOWED.lock().unwrap().take() {
+        if !targets.contains(&old) {
+            targets.push(old);
+        }
+    }
+    if targets.is_empty() {
         return;
     }
-    let mac = mac.to_string();
     TV_GEN.fetch_add(1, Ordering::SeqCst);
-    std::thread::spawn(move || {
-        let _ = bluetoothctl(&["block", &mac], Duration::from_secs(8));
-        let _ = bluetoothctl(&["disconnect", &mac], Duration::from_secs(8));
-    });
+    let work = move || {
+        let _turn = TV_LOCK.lock().unwrap();
+        for m in &targets {
+            let _ = bluetoothctl(&["block", m], Duration::from_secs(8));
+            let _ = bluetoothctl(&["disconnect", m], Duration::from_secs(8));
+        }
+    };
+    if wait {
+        work();
+    } else {
+        std::thread::spawn(work);
+    }
 }
 
 #[cfg(test)]
@@ -161,7 +198,7 @@ mod tests {
     fn the_tv_calls_ignore_an_address_that_is_not_one() {
         // Nothing is run and nothing panics: only a well-formed address ever reaches bluetoothctl.
         super::tv_allow("not-a-mac; rm -rf");
-        super::tv_block("");
+        super::tv_block("", false);
     }
 
     use super::*;
