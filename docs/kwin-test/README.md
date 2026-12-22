@@ -21,4 +21,5 @@ docker run --rm --cap-add SYS_NICE -v "$PWD":/src2:ro -v "$PWD/docs/kwin-test":/
 - `rotacion.py::script_kwin`: ventana `coucou-fondo` debajo, sin borde, en todos los escritorios, 640x360.
 - `rotacion.py::script_cubierta` + `escuchar_cubierta`: `Cubierto` false → true (ventana a pantalla completa) → false.
 - Dos monitores (`multi.py`, `--output-count 2`): solo cuentan las ventanas del monitor del reproductor y solo si al menos un cuarto de la ventana está dentro (misma regla que `visibility::on_area` en X11): ventana en el monitor 1 → oculta; movida al monitor 2 → visible; 12 % dentro → visible; 32 % dentro → oculta.
-Sin cubrir: el orden vídeo/reproductor, Plasma 5 y el shell de Plasma (el KWin virtual no lo trae).
+- Orden (`order.py`, un `mpv` titulado «Coucou desktop» hace de reproductor): `stackingOrder` = video < reproductor < otras ventanas, también tras relanzar el video.
+Sin cubrir: Plasma 5, el shell de Plasma (el KWin virtual no lo trae) y la app completa.
