@@ -432,6 +432,42 @@ class Catalog:
             self.known[key] = found
         return found
 
+    def album(self, request: str, first: dict) -> list:
+        """The album's songs when the request names an album (title and artist both said) and the first song asked for is
+        not a song on the catalog. [] when it is not that case or could not be told."""
+        if self.exists(first["title"], first["artist"]) is not False:
+            return []
+        try:
+            said = set(_key(request, "")[0].split())
+            for hit in self.search_albums(first["title"] + " " + first["artist"]):
+                title, artist = _key(hit.get("title", ""), ""), [_key("", a.get("name", ""))[1] for a in hit.get("artists") or []]
+                if title[0] and set(title[0].split()) <= said and any(n and set(n.split()) & said for n in artist):
+                    from ytmusicapi import YTMusic
+                    songs = YTMusic().get_album(hit["browseId"]).get("tracks") or []
+                    return [{"title": t["title"], "artist": ", ".join(a["name"] for a in t.get("artists") or hit.get("artists") or [])}
+                            for t in songs if t.get("title")]
+        except Exception as e:  # noqa: BLE001
+            print("dj: catalog album: %s" % type(e).__name__, file=sys.stderr, flush=True)
+        return []
+
+    def by_title(self, request: str, first: dict):
+        """The song the request says by its title alone ("un ser divino"): the catalog's own artist, not the one the model
+        guessed. None when the first song is not that title or nothing matches."""
+        if not _titled(request, first["title"]) or _named(request, first["artist"]):
+            return None
+        try:
+            for hit in self._search(request):
+                artists = ", ".join(a["name"] for a in hit.get("artists") or [] if a.get("name"))
+                if artists and hit.get("title") and _titled(request, hit["title"]):
+                    return {"title": hit["title"], "artist": artists}
+        except Exception as e:  # noqa: BLE001
+            print("dj: catalog title: %s" % type(e).__name__, file=sys.stderr, flush=True)
+        return None
+
+    def search_albums(self, query: str) -> list:
+        from ytmusicapi import YTMusic
+        return YTMusic().search(query, filter="albums", limit=4)
+
     def real(self, tracks: list, keep_first: bool = False, wait_s: float = 6.0) -> list:
         """The tracks that exist, in order. The ones that could not be checked in time stay."""
         if not tracks:
@@ -628,6 +664,8 @@ def parse_model(raw: str, req: dict) -> tuple[str, list[dict]]:
             tracks.append({**song, **({"fact": said[key][0], "tone": said[key][1]} if key in said else {})})
     if not tracks:
         raise ValueError("the model gave no usable tracks")
+    if req.get("request"):  # asked for an artist: his songs go first (the model sometimes opens with a similar one)
+        tracks.sort(key=lambda t: not _named(req["request"], t["artist"]))  # stable: the rest keep their order
     # facts are a seasoning: none on the first or the last song, and never two close together
     last_fact = -MIN_FACT_GAP - 1
     for i, track in enumerate(tracks):
@@ -793,6 +831,15 @@ class Dj:
             try:
                 raw = ask(req) or ""
                 intro, tracks = parse_model(raw, req)
+                if self.catalog and req.get("request") and tracks:
+                    # "Eterno de Calle 24" is an album: its songs go first, the model's others after
+                    album = self.catalog.album(req["request"], tracks[0])
+                    if album:
+                        tracks = album + [t for t in tracks[1:] if t["title"].lower() not in {x["title"].lower() for x in album}]
+                if self.catalog and req.get("request") and tracks:
+                    song = self.catalog.by_title(req["request"], tracks[0])
+                    if song:
+                        tracks = [song] + [t for t in tracks[1:] if _key(t["title"], "")[0] != _key(song["title"], "")[0]]
                 tracks = self.catalog.real(tracks, keep_first=bool(req.get("request"))) if self.catalog else tracks
                 if tracks and names_a_song_that_will_not_play(intro, raw, tracks):
                     intro = ""  # block() writes a new one about the songs that really go
