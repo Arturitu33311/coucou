@@ -8,6 +8,7 @@ Escenas: linux-wallpaperengine. Archivos de video: mpv.
   rotacion.py            el servicio
   rotacion.py list       fondos disponibles, con su id
   rotacion.py next       pasa al siguiente
+  rotacion.py fijos      clasifica las escenas (animada/FIJA) y prepara las imágenes fijas
   rotacion.py toggle     lo pone o lo quita ya, sin esperar
 """
 import ctypes
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -120,6 +122,18 @@ def tapado(pila, reproductor, video):
     return reproductor in pila and video in pila and pila.index(video) > pila.index(reproductor)
 
 
+def cubre(rects, ancho, alto, umbral=0.85, paso=40, ox=0, oy=0):
+    """True si los rectángulos (x, y, w, h) tapan al menos `umbral` de la pantalla (muestreo en rejilla) cuyo
+    origen está en (ox, oy) del escritorio."""
+    total = tapados = 0
+    for y in range(oy + paso // 2, oy + alto, paso):
+        for x in range(ox + paso // 2, ox + ancho, paso):
+            total += 1
+            if any(rx <= x < rx + rw and ry <= y < ry + rh for rx, ry, rw, rh in rects):
+                tapados += 1
+    return total > 0 and tapados / total >= umbral
+
+
 # ── lo que toca el escritorio ──────────────────────────────────────────────────
 
 def sh(*args, timeout=5):
@@ -131,6 +145,89 @@ def sh(*args, timeout=5):
 
 def log(texto):
     print(time.strftime("%F %T"), texto, flush=True)
+
+
+_X = {}
+
+
+def reparar_xauth():
+    """Pone el XAUTHORITY vigente de gnome-shell. Actúa si el heredado falta O si ya no es el de la sesión
+    (la cookie vieja sigue existiendo pero X la rechaza: pasa al recrearse la sesión X)."""
+    actual = os.environ.get("XAUTHORITY", "")
+    for pid in sh("pgrep", "-u", str(os.getuid()), "-x", "gnome-shell").split():
+        try:
+            for var in Path("/proc/%s/environ" % pid).read_bytes().split(b"\0"):
+                if var.startswith(b"XAUTHORITY="):
+                    nuevo = var[11:].decode()
+                    if nuevo != actual and os.path.exists(nuevo):
+                        os.environ["XAUTHORITY"] = nuevo
+                        log("XAUTHORITY repuesto: %s" % nuevo)
+                        return True
+                    return False
+        except OSError:
+            continue
+    return False
+
+
+def rects_visibles(propios):
+    """Rectángulos de las ventanas normales a la vista en el escritorio actual (sin el fondo ni los de Coucou)."""
+    try:
+        from Xlib import X, display
+        if "d" not in _X:
+            _X["d"] = display.Display()
+        d = _X["d"]
+        root = d.screen().root
+        atom = lambda n: d.intern_atom(n)
+        actual = root.get_full_property(atom("_NET_CURRENT_DESKTOP"), X.AnyPropertyType)
+        actual = actual.value[0] if actual is not None else 0
+        lista = root.get_full_property(atom("_NET_CLIENT_LIST"), X.AnyPropertyType)
+        salida = []
+        for wid in (lista.value if lista is not None else []):
+            if wid in propios:
+                continue
+            w = d.create_resource_object("window", wid)
+            try:
+                tipo = w.get_full_property(atom("_NET_WM_WINDOW_TYPE"), X.AnyPropertyType)
+                if tipo is not None and any(t != atom("_NET_WM_WINDOW_TYPE_NORMAL") and t != atom("_NET_WM_WINDOW_TYPE_DIALOG")
+                                            for t in tipo.value):
+                    continue
+                estado = w.get_full_property(atom("_NET_WM_STATE"), X.AnyPropertyType)
+                if estado is not None and atom("_NET_WM_STATE_HIDDEN") in estado.value:
+                    continue
+                esc = w.get_full_property(atom("_NET_WM_DESKTOP"), X.AnyPropertyType)
+                if esc is not None and esc.value[0] not in (actual, 0xFFFFFFFF):
+                    continue
+                clase = w.get_wm_class() or ("", "")
+                nombre = w.get_wm_name() or ""
+                if clase[-1].lower() in ("linux-wallpaperengine", "coucou-fondo", "hidamari") or \
+                        nombre in ("Coucou video", "Coucou desktop"):
+                    continue
+                g = w.get_geometry()
+                pos = root.translate_coords(w, 0, 0)
+                salida.append((pos.x, pos.y, g.width, g.height))
+            except Exception:
+                continue
+        return salida
+    except Exception as e:
+        _X.clear()
+        if reparar_xauth():
+            return rects_visibles(propios)
+        log("no pude leer las ventanas: %s" % e)
+        return []
+
+
+def congelar(p, congelado):
+    """SIGSTOP al fondo mientras una ventana lo tapa: no gasta CPU/GPU en lo que nadie ve."""
+    if p is None:
+        return
+    for e in getattr(p, "extras", []):
+        congelar(e, congelado)
+    if p.poll() is not None:
+        return
+    try:
+        p.send_signal(signal.SIGSTOP if congelado else signal.SIGCONT)
+    except OSError:
+        pass
 
 
 def morir_con_el_padre():
@@ -162,15 +259,106 @@ def a_la_vista(ventana):
     return bool(ventana) and "_NET_WM_STATE_HIDDEN" not in sh("xprop", "-id", ventana, "_NET_WM_STATE")
 
 
-def lanzar(fondo, fps):
-    """Arranca el fondo y lo convierte en ventana de escritorio. Devuelve el proceso, o None si falló."""
-    if os.path.isdir(fondo):
-        cmd = [str(MOTOR), "--window", "%sx%sx%sx%s" % tuple(pantalla()[i] for i in (2, 3, 0, 1)), "--assets-dir", str(ASSETS),
+# ── escenas sin movimiento real: se muestran como imagen fija, no con el motor 24/7 ───────────
+FIJOS = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "coucou-wallpaper/fijos"
+# efectos que no mueven la imagen por sí solos (el "dot matrix" solo desplaza puntitos de media tinta encima)
+EFECTOS_QUIETOS = ("dot_matrix", "tint", "opacity", "colorblind", "fisheye", "chromatic", "vignette", "blend",
+                   "color_grading", "gradient_color", "hue_shift", "bloom", "blur_precise", "blurprecise")
+_ANIMADA = {}
+
+
+def leer_pkg(ruta):
+    b = Path(ruta).read_bytes()
+    o = 0
+    n = struct.unpack_from("<I", b, o)[0]
+    o += 4 + n
+    c = struct.unpack_from("<I", b, o)[0]
+    o += 4
+    ents = []
+    for _ in range(c):
+        n = struct.unpack_from("<I", b, o)[0]
+        o += 4
+        nombre = b[o:o + n].decode()
+        o += n
+        off, tam = struct.unpack_from("<II", b, o)
+        o += 8
+        ents.append((nombre, off, tam))
+    return {n: b[o + off:o + off + t] for n, off, t in ents}
+
+
+def es_animada(carpeta):
+    """Una escena se mueve si tiene partículas, scripts, sonido, video/gif, animaciones o efectos de movimiento.
+    Ante la duda (no se pudo leer) cuenta como animada."""
+    if carpeta in _ANIMADA:
+        return _ANIMADA[carpeta]
+    r = True
+    try:
+        f = leer_pkg(Path(carpeta) / "scene.pkg")
+        sj = json.loads(f["scene.json"].decode("utf-8-sig"))
+        r = any(n.endswith((".mp4", ".webm", ".gif")) for n in f)
+        if sj.get("general", {}).get("camerashake"):
+            r = True
+        for o in sj.get("objects", []):
+            if any(k in o for k in ("particle", "sound")) or o.get("animationlayers"):
+                r = True
+            if any(isinstance(v, dict) and "script" in v for v in o.values()):
+                r = True
+            for e in o.get("effects", []):
+                if e.get("visible") is False:
+                    continue
+                if not any(q in str(e.get("file", "")) for q in EFECTOS_QUIETOS):
+                    r = True
+    except (OSError, KeyError, ValueError, struct.error):
+        r = True
+    _ANIMADA[carpeta] = r
+    return r
+
+
+def imagen_fija(carpeta, tamano):
+    """PNG del primer cuadro de la escena (lo saca el motor una vez y queda en caché), o None."""
+    destino = FIJOS / ("%s-%sx%s.png" % (Path(carpeta).name, *tamano))
+    if destino.exists():
+        return str(destino)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    tmp = destino.with_suffix(".tmp.png")
+    try:
+        m = subprocess.Popen([str(MOTOR), "--window", "0x0x%sx%s" % tamano, "--assets-dir", str(ASSETS), "--silent",
+                              "--no-audio-processing", "--disable-mouse", "--screenshot", str(tmp),
+                              "--screenshot-delay", "20", carpeta], cwd=str(MOTOR.parent),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=morir_con_el_padre)
+        limite = time.monotonic() + 30
+        while m.poll() is None and time.monotonic() < limite:
+            if tmp.exists() and tmp.stat().st_size > 5000:
+                time.sleep(0.5)  # que termine de escribir
+                break
+            time.sleep(0.2)
+        parar(m)
+    except OSError:
+        pass
+    if tmp.exists() and tmp.stat().st_size > 5000:
+        tmp.rename(destino)
+        return str(destino)
+    tmp.unlink(missing_ok=True)
+    return None
+
+
+def lanzar(fondo, fps, mon=None):
+    """Arranca el fondo y lo convierte en ventana de escritorio. Devuelve el proceso, o None si falló.
+    `mon` = (ancho, alto, x, y) de otro monitor; sin él, el del reproductor."""
+    tam, pos = (tuple(str(n) for n in mon[:2]), tuple(str(n) for n in mon[2:])) if mon else (pantalla(), origen())
+    fija = imagen_fija(fondo, tam) if os.path.isdir(fondo) and not es_animada(fondo) else None
+    if fija:
+        cmd = ["mpv", "--no-config", "--no-audio", "--image-display-duration=inf", "--keep-open=yes", "--hwdec=no",
+               "--no-border", "--panscan=1", "--x11-name=coucou-fondo", "--load-scripts=no",
+               "--geometry=%sx%s+%s+%s" % (tam + pos), "--", fija]
+        cwd = None
+    elif os.path.isdir(fondo):
+        cmd = [str(MOTOR), "--window", "%sx%sx%sx%s" % (pos + tam), "--assets-dir", str(ASSETS),
                "--silent", "--no-audio-processing", "--fps", str(fps), fondo]
         cwd = str(MOTOR.parent)
     else:
         cmd = ["mpv", "--no-config", "--no-audio", "--loop-file=inf", "--hwdec=auto-safe", "--no-border",
-               "--panscan=1", "--load-scripts=no", "--geometry=%sx%s+%s+%s" % pantalla(), "--", fondo]
+               "--panscan=1", "--x11-name=coucou-fondo", "--load-scripts=no", "--geometry=%sx%s+%s+%s" % (tam + pos), "--", fondo]
         cwd = None
     activa = sh("xdotool", "getactivewindow")
     if not a_la_vista(activa):
@@ -193,11 +381,11 @@ def lanzar(fondo, fps):
     sh("xdotool", "windowmap", ventana)
     if activa:
         sh("xdotool", "windowactivate", activa)
-    ordenar(int(ventana))  # ya en su sitio mientras se comprueba: ni tapa el reproductor ni se hace esperar
-    time.sleep(1.5)  # las escenas que el motor no sabe leer mueren aquí
+    time.sleep(3)  # las escenas que el motor no sabe leer mueren aquí
     if p.poll() is not None:
         return None
     p.ventana = int(ventana)
+    ordenar(p.ventana)
     return p
 
 
@@ -209,7 +397,7 @@ def de_coucou(nombre):
 def vigilar_orden(p):
     """Coucou puede volver a subir su video por encima: se repone el orden solo cuando está mal."""
     pila = pila_actual()
-    reproductor, video = de_coucou("Coucou desktop"), de_coucou("Coucou video")
+    reproductor, video = de_coucou("Coucou desktop"), video_de_coucou()
     if not mal_ordenado(pila, p.ventana, reproductor, video):
         return
     ordenar(p.ventana)
@@ -222,7 +410,7 @@ def vigilar_orden(p):
 
 def destapar_reproductor():
     """Sin fondo puesto: si el video de Coucou quedó sobre su reproductor, se vuelve a mapear el reproductor."""
-    reproductor, video = de_coucou("Coucou desktop"), de_coucou("Coucou video")
+    reproductor, video = de_coucou("Coucou desktop"), video_de_coucou()
     if reproductor and video and tapado(pila_actual(), reproductor, video):
         log("el video tapaba el reproductor: lo vuelvo a mapear")
         sh("xdotool", "windowunmap", "--sync", str(reproductor))
@@ -240,10 +428,30 @@ def ordenar(fondo):
         sh("xdotool", "windowraise", reproductor)
 
 
+def todos_los_monitores(lineas):
+    """[(ancho, alto, x, y)] de `xrandr --listmonitors`."""
+    out = []
+    for linea in lineas:
+        m = re.match(r"\s*\d+:\s+\+\*?\S+\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", linea)
+        if m:
+            out.append(tuple(int(m.group(i)) for i in (1, 2, 3, 4)))
+    return out
+
+
+def con_tv():
+    """Hay más de un monitor: el video de Coucou va al mayor que no es el principal (una TV) y el reproductor con los
+    fondos se queda en el principal."""
+    return len(todos_los_monitores(sh("xrandr", "--listmonitors").splitlines()[1:])) > 1
+
+
+def video_de_coucou():
+    """La ventana del video de Coucou, salvo que esté en la otra pantalla (no tiene que ver con el orden de aquí)."""
+    return None if con_tv() else de_coucou("Coucou video")
+
+
 def monitor_reproductor(lineas):
-    """(ancho, alto, x, y) del monitor del reproductor de Coucou, de `xrandr --listmonitors`: el mayor que no es el
-    principal (una TV por HDMI); sin otro, el principal. Es la misma regla que `player_monitor_rect` de Coucou.
-    None si no se pudo leer."""
+    """(ancho, alto, x, y) del monitor principal, de `xrandr --listmonitors`: ahí van el reproductor de Coucou y los
+    fondos (el video, si hay una TV, va a la otra pantalla). Misma regla que `primary_monitor_rect` de Coucou."""
     monitores = []
     for linea in lineas:
         m = re.match(r"\s*\d+:\s+\+(\*?)\S+\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", linea)
@@ -251,24 +459,37 @@ def monitor_reproductor(lineas):
             monitores.append((bool(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5))))
     if not monitores:
         return None
-    principal = next((m for m in monitores if m[0]), monitores[0])
-    otros = [m for m in monitores if m is not principal]
-    elegido = max(otros, key=lambda m: m[1] * m[2]) if otros else principal
-    return elegido[1:]
+    return next((m for m in monitores if m[0]), monitores[0])[1:]
+
+
+def _monitor():
+    return monitor_reproductor(sh("xrandr", "--listmonitors").splitlines()[1:])
 
 
 def pantalla():
-    """(ancho, alto, x, y) como texto, para el motor y para mpv."""
-    elegido = monitor_reproductor(sh("xrandr", "--listmonitors").splitlines()[1:])
-    if elegido:
-        return tuple(str(n) for n in elegido)
+    """(ancho, alto) del monitor del reproductor."""
+    m = _monitor()
+    if m:
+        return (str(m[0]), str(m[1]))
     ancho, _, alto = sh("xdotool", "getdisplaygeometry").partition(" ")
-    return (ancho or "1920", alto or "1080", "0", "0")
+    return (ancho or "1920", alto or "1080")
+
+
+def origen():
+    """(x, y) de ese monitor."""
+    m = _monitor()
+    return (str(m[2]), str(m[3])) if m else ("0", "0")
 
 
 def parar(p):
+    for e in getattr(p, "extras", []):
+        parar(e)
     if p is None or p.poll() is not None:
         return
+    try:
+        p.send_signal(signal.SIGCONT)  # si estaba congelado, no atiende SIGTERM
+    except OSError:
+        pass
     p.terminate()
     try:
         p.wait(timeout=5)
@@ -337,12 +558,15 @@ def servicio():
     signal.signal(signal.SIGUSR2, lambda *_: orden.append("toggle"))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     s, proceso, actual, rotos, forzado = Estado(), None, None, set(), False
+    congelado, tapa_seguidas = False, 0
     log("en marcha")
     try:
         while True:
             cfg = leer_config()
+            reparar_xauth()
             ahora = time.monotonic()
-            musica = suena(sh("playerctl", "-a", "status", "-f", "{{playerName}}\t{{status}}"))
+            # con una TV el video suena allá y el reproductor con sus fondos sigue en la laptop: la música no los quita
+            musica = suena(sh("playerctl", "-a", "status", "-f", "{{playerName}}\t{{status}}")) and not con_tv()
             accion = None
             pedido = orden.pop() if orden else None
             if pedido == "toggle":
@@ -358,9 +582,36 @@ def servicio():
                 accion, s.puesto = "mostrar", ahora
             if musica:
                 forzado = False
+            # perfil sin fondo (game por defecto): nada de motor de fondos mientras se juega
+            if pedido is None and perfil() in cfg.get("sin_fondo", ["game"]):
+                if proceso is not None:
+                    parar(proceso)
+                    proceso = None
+                    anotar(None)
+                    log("quitado: el perfil %s no lleva fondo" % perfil())
+                forzado = False
+                time.sleep(2)
+                continue
             # se cayó solo (al apagarse la pantalla el motor se cierra): se vuelve a poner
             if accion is None and proceso is not None and proceso.poll() is not None:
                 accion, proceso = "mostrar", None
+
+            # cubierto = ventanas normales tapan casi toda la pantalla: se congela y no se rota (rotar crea una
+            # ventana nueva que Pop Shell intentaba teselar: las ventanas "saltaban")
+            tapa = False
+            if proceso is not None and proceso.poll() is None:
+                ancho, alto = (int(v) for v in pantalla())
+                ox, oy = (int(v) for v in origen())
+                tapa = cubre(rects_visibles({getattr(proceso, "ventana", 0)}), ancho, alto, ox=ox, oy=oy)
+            if accion == "mostrar" and proceso is not None and pedido is None and tapa:
+                accion, s.puesto = None, ahora - cfg["rotate_minutes"] * 60
+            tapa_seguidas = tapa_seguidas + 1 if tapa else 0
+            if accion is not None:
+                congelado = False
+            elif proceso is not None and (tapa_seguidas >= 2) != congelado:
+                congelado = tapa_seguidas >= 2
+                congelar(proceso, congelado)
+                log("congelado" if congelado else "reanudado")
 
             if accion == "quitar":
                 parar(proceso)
@@ -400,6 +651,14 @@ def main(argv):
     elif argv[0] == "list":
         for ident, (_, tipo, titulo) in catalogo(RAICES).items():
             print("%-24s %-6s %s" % (ident, tipo, titulo))
+    elif argv[0] == "fijos":
+        # clasifica el catálogo y prepara las imágenes fijas
+        for ident, (carpeta, tipo, titulo) in catalogo(RAICES).items():
+            if tipo == "scene":
+                anim = es_animada(carpeta)
+                if not anim:
+                    imagen_fija(carpeta, pantalla())
+                print("%-24s %s  %s" % (ident, "animada" if anim else "FIJA", titulo))
     elif argv[0] in ("next", "toggle"):
         try:
             pid = int(PIDFILE.read_text())
