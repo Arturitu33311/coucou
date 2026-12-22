@@ -243,6 +243,17 @@ mod tests {
         assert!(include_str!("../player/mpv.rs").contains("--wayland-app-id=coucou-video"));
     }
 
+    /// `COUCOU_DUMP_KWIN=<dir> cargo test dump_kwin_script -- --ignored`: writes the script for a real KWin to run.
+    #[test]
+    #[ignore]
+    fn dump_kwin_script() {
+        let Ok(dir) = std::env::var("COUCOU_DUMP_KWIN") else { return };
+        let pid: u32 = std::env::var("COUCOU_DUMP_PID").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        let reply = std::env::var("COUCOU_DUMP_REPLY").unwrap_or_else(|_| ":1.7".into());
+        let text = script(pid, Some((0, 0, 1280, 720)), Some((0, 0, 1280, 720)), &reply).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join("player.js"), text).unwrap();
+    }
+
     #[test]
     fn the_caption_is_the_players_window_title() {
         assert_eq!(CAPTION, "Coucou desktop");

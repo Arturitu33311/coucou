@@ -35,6 +35,9 @@
 
 - **Fondos rotativos en COSMIC/wlroots** (`rotacion.py`): `con_capas()` detecta el compositor; `cmd_capa()` pasa mpv a `mpvpaper -o "<opciones>" <salida> <archivo>` y el motor de Wallpaper Engine a `--screen-root <salida>` (salida por `COUCOU_FONDOS_SALIDA`, `*` = todas). Requiere `mpvpaper` instalado; sin él lo dice en el log. Sin congelado al taparse. Probado solo el armado de comandos.
 
+## Verificado contra un KWin real (sin pantalla)
+`docs/kwin-test/` corre `kwin_wayland --virtual` (6.3.6) en Docker con clientes Wayland reales: **los tres scripts de KWin funcionan** (visibilidad del escritorio, colocación del video y del fondo, detección de cobertura). No cubre Plasma 5, varios monitores ni el shell de Plasma. Las capas layer-shell (COSMIC/wlroots) siguen sin probarse.
+
 ## Sigue sin portar (y por qué)
 - **Video de fondo en COSMIC/wlroots:** mpv no habla layer-shell; haría falta `mpvpaper` o un cliente Wayland propio.
 - **Fondos rotativos en COSMIC/wlroots:** igual (mpvpaper / `linux-wallpaperengine --screen-root` con layer-shell).
