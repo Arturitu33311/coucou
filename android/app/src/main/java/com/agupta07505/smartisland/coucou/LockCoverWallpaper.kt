@@ -139,7 +139,7 @@ object LockCoverWallpaper {
         c.scale(k, k)
         c.drawBitmap(small, 0f, 0f, bmp)
         c.restore()
-        c.drawColor(Color.argb(176, 7, 19, 17))
+        c.drawColor(Mono.a(176, 7, 19, 17))
 
         // the cover, sharp, square, rounded, centred a little low
         val side = (w * 0.80f)

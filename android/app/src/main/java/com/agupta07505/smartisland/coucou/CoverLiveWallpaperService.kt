@@ -85,9 +85,9 @@ open class CoverLiveWallpaperService : WallpaperService() {
         private var shownKey: String? = null
         private var square: Bitmap? = null      // the cover, square, ready to draw
         private var backdrop: Bitmap? = null    // tiny copy, upscaled = blur
-        private var c1 = Color.rgb(20, 120, 110)
-        private var c2 = Color.rgb(30, 90, 70)
-        private var accent = Color.argb(150, 94, 234, 212)
+        private var c1 = Mono.g(Color.rgb(20, 120, 110))
+        private var c2 = Mono.g(Color.rgb(30, 90, 70))
+        private var accent = Mono.a(150, 94, 234, 212)
 
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val blob1 = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -116,7 +116,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
         private val clockFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val clockStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.rgb(94, 234, 212)
+            color = Mono.g(Color.rgb(94, 234, 212))
             strokeJoin = Paint.Join.ROUND
         }
         private val timeFmt = java.text.SimpleDateFormat("h:mm", java.util.Locale.US)
@@ -199,6 +199,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
 
         override fun onVisibilityChanged(v: Boolean) {
             visible = v
+            if (v) refreshHomeBg()
             startLoop()
         }
 
@@ -339,8 +340,8 @@ open class CoverLiveWallpaperService : WallpaperService() {
             if (cover == null || cover.isRecycled || cover.width < 32) {
                 square = null; backdrop = null
                 // nothing to show: the lights go back to Mochi's teal
-                c1 = Color.rgb(20, 120, 110); c2 = Color.rgb(30, 90, 70)
-                accent = Color.argb(150, 94, 234, 212)
+                c1 = Mono.g(Color.rgb(20, 120, 110)); c2 = Mono.g(Color.rgb(30, 90, 70))
+                accent = Mono.a(150, 94, 234, 212)
                 rebuildLights()
                 return
             }
@@ -410,15 +411,32 @@ open class CoverLiveWallpaperService : WallpaperService() {
             var i = 0
             while (i < keys.size - 2 && hr >= keys[i + 1]) i++
             val f = ((hr - keys[i]) / (keys[i + 1] - keys[i])).coerceIn(0f, 1f)
-            return Color.rgb(
+            return Mono.g(Color.rgb(
                 (set[i][0] + (set[i + 1][0] - set[i][0]) * f).toInt(),
                 (set[i][1] + (set[i + 1][1] - set[i][1]) * f).toInt(),
                 (set[i][2] + (set[i + 1][2] - set[i][2]) * f).toInt(),
-            )
+            ))
         }
 
         /** Dark base, two slow lights that follow the music's colours and the hour, motes, and a little depth from tilt and page. */
         private fun drawHome(c: Canvas, t: Float) {
+            if (homeBg == null && !homeBgTried) refreshHomeBg()
+            homeBg?.let { b ->
+                // a dark character picture under the lights, drifting very slowly (still frame, so it costs almost nothing)
+                val k = maxOf(w.toFloat() / b.width, h.toFloat() / b.height) * (1.06f + 0.04f * sin(t / 18f))
+                c.save()
+                c.translate(w / 2f + 18f * sin(t / 23f), h / 2f + 22f * cos(t / 19f))
+                c.scale(k, k)
+                c.drawBitmap(b, -b.width / 2f, -b.height / 2f, bmp)
+                c.restore()
+                c.drawColor(Color.argb(105, 0, 0, 0))   // quieter, so the clock, the cover and the icons read
+                if (homeShade == null || homeShadeH != h) {
+                    homeShadeH = h
+                    homeShade = android.graphics.LinearGradient(0f, h * 0.45f, 0f, h.toFloat(), intArrayOf(Color.TRANSPARENT, Color.argb(150, 0, 0, 0), Color.argb(235, 0, 0, 0)), floatArrayOf(0f, 0.55f, 1f), android.graphics.Shader.TileMode.CLAMP)
+                    homeShadePaint.shader = homeShade
+                }
+                c.drawRect(0f, h * 0.45f, w.toFloat(), h.toFloat(), homeShadePaint)   // the gradient the icons sit on
+            }
             val minute = System.currentTimeMillis() / 60_000L
             val mode = (minute shl 1) + (if (CoverBus.current().playing) 1 else 0)   // minute passed, or music started/stopped
             if (mode != hourKey) { hourKey = mode; rebuildLights() }
@@ -428,7 +446,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
             val beat = if (playing && !saver) 1f + 0.06f * sin(t * 1.6f) else 1f     // the lights breathe a little with music
             val px = if (saver) 0f else tiltX * w * 0.045f + (0.5f - pageX) * w * 0.12f
             val py = if (saver) 0f else tiltY * w * 0.035f
-            blob1.alpha = 215; blob2.alpha = 195
+            blob1.alpha = if (homeBg != null) 70 else 215; blob2.alpha = if (homeBg != null) 60 else 195
             c.save()
             c.translate(w * (0.30f + 0.22f * sin(t / 9f)) + px, h * (0.26f + 0.12f * cos(t / 11f)) + py)
             c.scale(beat, beat)
@@ -450,7 +468,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
             if (vignette.shader == null) {
                 vignette.shader = LinearGradient(
                     0f, h * 0.45f, 0f, h.toFloat(),
-                    Color.argb(0, 4, 12, 11), Color.argb(150, 4, 12, 11), Shader.TileMode.CLAMP,
+                    Mono.a(0, 4, 12, 11), Mono.a(150, 4, 12, 11), Shader.TileMode.CLAMP,
                 )
             }
             c.drawRect(0f, h * 0.45f, w.toFloat(), h.toFloat(), vignette)
@@ -466,6 +484,39 @@ open class CoverLiveWallpaperService : WallpaperService() {
             drawInfoRow(c, px)
             drawHomeCover(c, t, dt, px, py, ey + (fb?.height ?: 0) * 0.72f)
             drawNowPlaying(c, t, dt, px)
+        }
+
+        private var homeBg: Bitmap? = null
+        private var homeBgAt = 0L
+        private var homeBgId: String? = null
+        private var homeBgTried = false
+
+        /** Home only: a dark picture from `files/fondos/home` (the same set as the lock screen), a new one every 10 minutes. */
+        private var homeShade: android.graphics.LinearGradient? = null
+        private var homeShadeH = 0
+        private val homeShadePaint = Paint()
+
+        private fun refreshHomeBg() {
+            if (!homeMode) return
+            val now = System.currentTimeMillis()
+            val want = getSharedPreferences("coucou_phone", MODE_PRIVATE).getString("bn_id", null)   // the lock screen's pick: same picture on both
+            val dir = java.io.File(filesDir, "fondos/home")
+            if (homeBg != null && (want == null || want == homeBgId) && now - homeBgAt < 600_000L) return
+            homeBgTried = true
+            if (want != null) {
+                val b = android.graphics.BitmapFactory.decodeFile(java.io.File(dir, "$want.jpg").path)
+                if (b != null) { homeBg?.recycle(); homeBg = b; homeBgId = want; homeBgAt = now; return }
+            }
+            val ids = dir.listFiles { f -> f.extension == "jpg" }?.map { it.nameWithoutExtension }.orEmpty().filter { it != homeBgId }.shuffled()
+            for (id in ids.take(8)) {
+                val b = android.graphics.BitmapFactory.decodeFile(java.io.File(dir, "$id.jpg").path) ?: continue
+                val small = Bitmap.createScaledBitmap(b, 16, 28, true)
+                var sum = 0f
+                for (y in 0 until 28) for (x in 0 until 16) { val p = small.getPixel(x, y); sum += (0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)) / 255f }
+                if (sum / (16 * 28) > 0.26f) { b.recycle(); continue }   // too bright for icons: skip it
+                homeBg = b; homeBgId = id; homeBgAt = now
+                return
+            }
         }
 
         private var homeCoverMix = 0f
@@ -576,7 +627,9 @@ open class CoverLiveWallpaperService : WallpaperService() {
             clip.reset(); clip.addRoundRect(rectA, r, r, Path.Direction.CW)
             c.save(); c.clipPath(clip)
             srcA.set(0, 0, sq.width, sq.height)
+            if (Mono.on) bmp.colorFilter = Mono.grayFilter
             c.drawBitmap(sq, srcA, rectA, bmp)
+            bmp.colorFilter = null
             c.restore()
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2f
@@ -604,7 +657,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
         /** The same status gauge, in the same corner, on the lock screen; coloured by the cover's accent (teal with no cover). */
         private fun drawLockStatus(c: Canvas) {
             val d = w * 0.115f
-            val base = if (square != null) withAlpha(accent, 255) else Color.rgb(94, 234, 212)
+            val base = if (square != null) withAlpha(accent, 255) else Mono.g(Color.rgb(94, 234, 212))
             badge.draw(c, w - d * 0.5f - w * 0.10f + tiltX * w * 0.01f, h * 0.052f, d, ColorUtils.blendARGB(base, Color.WHITE, 0.25f))
         }
 
@@ -665,7 +718,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
         }
 
         /** The glow's colour, brightened, for text and lines that should belong to it. */
-        private fun tintColor(): Int = if (lightA == 0) Color.rgb(94, 234, 212) else ColorUtils.blendARGB(saturate(lightA), Color.WHITE, 0.25f)
+        private fun tintColor(): Int = if (lightA == 0) Mono.g(Color.rgb(94, 234, 212)) else ColorUtils.blendARGB(saturate(lightA), Color.WHITE, 0.25f)
 
         private val npPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
@@ -740,7 +793,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
 
         private fun paint2(c: Canvas, t: Float) {
             if (w == 0 || h == 0) return
-            c.drawColor(Color.rgb(7, 19, 17))
+            c.drawColor(Mono.base())
             if (homeMode) { drawHome(c, t); return }
             if (saver) { drawSaverPlain(c); return }
             if (carMode) { drawCarBehind(c, t); drawLockStatus(c) }
@@ -754,7 +807,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
                 c.drawBitmap(b, -b.width / 2f, -b.height / 2f, bmp)
                 c.restore()
             }
-            if (!carMode && backdrop != null) c.drawColor(Color.argb(168, 7, 19, 17))
+            if (!carMode && backdrop != null) c.drawColor(Mono.a(168, 7, 19, 17))
 
             // two soft lights in the cover's colours
             blob1.alpha = if (carMode) 70 else 255
@@ -883,7 +936,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
                 drawSaverCover(c, w * 0.36f, h * 0.735f, w * 0.19f)
                 return
             }
-            val base = Color.rgb(7, 19, 17)
+            val base = Mono.base()
             paint.shader = LinearGradient(
                 0f, 0f, 0f, h.toFloat(),
                 ColorUtils.blendARGB(base, c1, 0.42f), ColorUtils.blendARGB(base, c2, 0.22f), Shader.TileMode.CLAMP,
@@ -1029,7 +1082,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
             val echoBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
             clockFill.shader = LinearGradient(
                 0f, pathBounds.top, 0f, 0f,
-                intArrayOf(Color.argb(205, 236, 246, 243), Color.argb(150, 190, 235, 228), Color.argb(14, 94, 234, 212)),
+                intArrayOf(Mono.a(205, 236, 246, 243), Mono.a(150, 190, 235, 228), Mono.a(14, 94, 234, 212)),
                 floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP,
             )
             Canvas(fillBmp).apply {
@@ -1157,7 +1210,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
             Color.colorToHSV(color, hsv)
             hsv[1] = (hsv[1] * 1.3f).coerceIn(0f, 1f)
             hsv[2] = (hsv[2] * 1.1f).coerceIn(0.5f, 0.95f)
-            return Color.HSVToColor(hsv)
+            return Mono.g(Color.HSVToColor(hsv))
         }
 
         /** More colour for the home lights while music plays; proportional, so a colourless cover gets none. */
@@ -1166,7 +1219,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
             Color.colorToHSV(color, hsv)
             hsv[1] = (hsv[1] * 1.35f).coerceIn(0f, 1f)
             hsv[2] = (hsv[2] * 1.15f).coerceIn(0.65f, 1f)
-            return Color.HSVToColor(hsv)
+            return Mono.g(Color.HSVToColor(hsv))
         }
 
         private fun withAlpha(color: Int, a: Int) = Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
@@ -1177,6 +1230,22 @@ open class CoverLiveWallpaperService : WallpaperService() {
         const val CLOCK_BASE_Y = 730f
         const val HOME_PAD = 10f
     }
+}
+
+/**
+ * Black-and-white look (same as the laptop). Every colour the wallpapers pick (cover, hour, the old Mochi teal) goes through
+ * [g] and the dark base is neutral grey instead of green. Flip [on] to bring the colours back.
+ */
+object Mono {
+    @Volatile var on = true
+    val grayFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) })
+    fun g(c: Int): Int {
+        if (!on) return c
+        val y = (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)).toInt().coerceIn(0, 255)
+        return Color.argb(Color.alpha(c), y, y, y)
+    }
+    fun a(al: Int, r: Int, gr: Int, b: Int): Int = g(Color.argb(al, r, gr, b))
+    fun base(): Int = if (on) Color.rgb(9, 9, 9) else Color.rgb(7, 19, 17)
 }
 
 /** For the home screen: slow lights and motes in the colours of the music and the hour, dim enough for the icons. */
