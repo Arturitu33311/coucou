@@ -102,11 +102,19 @@ pub fn script(pid: u32, geo: Option<Rect>, vgeo: Option<Rect>, reply_to: &str) -
         if (plasma6) return w.desktops.length === 0 || w.desktops.indexOf(workspace.currentDesktop) >= 0;
         return w.onAllDesktops || w.desktop === workspace.currentDesktop;
     }}
+    // as on X11 (visibility::on_area): a window counts for the player's monitor when a quarter of it is inside
+    function onMonitor(w) {{
+        if (!GEO) return true;
+        var g = w.frameGeometry;
+        var dx = Math.min(g.x + g.width, GEO.x + GEO.width) - Math.max(g.x, GEO.x);
+        var dy = Math.min(g.y + g.height, GEO.y + GEO.height) - Math.max(g.y, GEO.y);
+        return dx > 0 && dy > 0 && dx * dy * 4 >= g.width * g.height;
+    }}
     function report() {{
         var list = all(), any = false;
         for (var i = 0; i < list.length && !any; i++) {{
             var w = list[i];
-            if (w.pid !== PID && !video(w) && w.normalWindow && !w.minimized && !w.skipTaskbar && here(w)) any = true;
+            if (w.pid !== PID && !video(w) && w.normalWindow && !w.minimized && !w.skipTaskbar && here(w) && onMonitor(w)) any = true;
         }}
         if (any !== last) {{
             last = any;
@@ -117,6 +125,7 @@ pub fn script(pid: u32, geo: Option<Rect>, vgeo: Option<Rect>, reply_to: &str) -
         if (mine(w)) place(w);
         if (video(w)) settle(w);
         try {{ w.minimizedChanged.connect(report); }} catch (e) {{}}
+        try {{ w.frameGeometryChanged.connect(report); }} catch (e) {{}}
         try {{ (w.desktopsChanged || w.desktopChanged).connect(report); }} catch (e) {{}}
         try {{ w.captionChanged.connect(function () {{ if (mine(w)) place(w); if (video(w)) settle(w); report(); }}); }} catch (e) {{}}
     }}
@@ -234,6 +243,8 @@ mod tests {
         }
         assert!(text.contains("var VGEO = {x: 0, y: 0, width: 3840, height: 2160};"));
         assert!(text.contains(r#"w.resourceClass === "coucou-video""#));
+        // only windows on the player's monitor hide it (as visibility::on_area on X11)
+        assert!(text.contains("onMonitor(w)") && text.contains("dx * dy * 4 >= g.width * g.height"));
         assert!(script(1, None, None, ":1.2").unwrap().contains("var GEO = null;"));
     }
 
