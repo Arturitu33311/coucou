@@ -7,6 +7,15 @@ from pathlib import Path
 import rotacion as r
 
 
+class Sesion(unittest.TestCase):
+    def test_en_wayland_el_servicio_no_arranca_salvo_que_se_pida(self):
+        self.assertTrue(r.sin_x11_nativo({"XDG_SESSION_TYPE": "wayland"}))
+        self.assertTrue(r.sin_x11_nativo({"XDG_SESSION_TYPE": "Wayland"}))
+        self.assertFalse(r.sin_x11_nativo({"XDG_SESSION_TYPE": "wayland", "COUCOU_FONDOS_X11": "1"}))
+        self.assertFalse(r.sin_x11_nativo({"XDG_SESSION_TYPE": "x11"}))
+        self.assertFalse(r.sin_x11_nativo({}))
+
+
 class Decide(unittest.TestCase):
     def test_nada_hasta_cumplir_el_tiempo_sin_musica(self):
         s = r.Estado()

@@ -1,5 +1,6 @@
 // The desktop player's "wallpaper from the video" action: the frame on screen is saved as a PNG and becomes
-// GNOME's desktop background (`picture-uri`, `picture-uri-dark`, zoom).
+// the desktop background: GNOME's (`picture-uri`, `picture-uri-dark`, zoom) or Plasma's
+// (`plasma-apply-wallpaperimage`); any other desktop answers "unsupported".
 //
 // Each capture has a file name of its own (`frame-<ms>.png`): GNOME reloads the background only when the URI
 // changes, so one fixed name (Hidamari's `static-<n>.png` is one) keeps showing the previous picture. Only the
@@ -13,7 +14,7 @@ const KEEP: usize = 3;
 #[derive(serde::Serialize, Clone, Debug, PartialEq)]
 pub struct Outcome {
     pub ok: bool,
-    /// "ok", or why not: "no_video", "no_frame", "gsettings".
+    /// "ok", or why not: "no_video", "no_frame", "gsettings", "plasma", "unsupported".
     pub reason: String,
 }
 
@@ -50,6 +51,45 @@ pub fn stale(names: &[String], keep: usize) -> Vec<String> {
 
 fn dir() -> PathBuf {
     crate::settings::local_dir().join("wallpapers")
+}
+
+/// How the picture becomes the desktop background, by desktop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    Gnome,
+    Plasma,
+}
+
+/// The backend for `XDG_CURRENT_DESKTOP` (a colon list: `ubuntu:GNOME`, `Zorin:GNOME`, `KDE`). None where there is no
+/// way to set the background that we know (COSMIC keeps its own config, wlroots desktops use a wallpaper daemon).
+pub fn backend_for(desktop: &str) -> Option<Backend> {
+    let has = |name: &str| desktop.split(':').any(|d| d.trim().eq_ignore_ascii_case(name));
+    if has("kde") {
+        Some(Backend::Plasma)
+    } else if has("gnome") {
+        Some(Backend::Gnome)
+    } else {
+        None
+    }
+}
+
+/// `plasma-apply-wallpaperimage` takes the picture's path (not a URI) and applies it to every screen.
+fn plasma_args(path: &Path) -> Vec<String> {
+    vec![path.to_string_lossy().into_owned()]
+}
+
+async fn plasma(path: &Path) -> Result<(), String> {
+    let out = tokio::process::Command::new("plasma-apply-wallpaperimage")
+        .args(plasma_args(path))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("plasma-apply-wallpaperimage: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!("plasma-apply-wallpaperimage: {}", String::from_utf8_lossy(&out.stderr).trim()))
+    }
 }
 
 /// The gsettings calls, in the order they are made (the options first, so the new picture is never shown
@@ -127,10 +167,25 @@ pub async fn run() -> Outcome {
             return outcome(false, "no_frame");
         }
         let uri = file_uri(&path);
-        for args in gsettings_args(&uri) {
-            if let Err(e) = gsettings(&args).await {
-                crate::log::line(format!("desktop wallpaper: {e}"));
-                return outcome(false, "gsettings");
+        match backend_for(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()) {
+            Some(Backend::Gnome) => {
+                for args in gsettings_args(&uri) {
+                    if let Err(e) = gsettings(&args).await {
+                        crate::log::line(format!("desktop wallpaper: {e}"));
+                        return outcome(false, "gsettings");
+                    }
+                }
+            }
+            Some(Backend::Plasma) => {
+                if let Err(e) = plasma(&path).await {
+                    crate::log::line(format!("desktop wallpaper: {e}"));
+                    return outcome(false, "plasma");
+                }
+            }
+            None => {
+                crate::log::line("desktop wallpaper: this desktop has no way to set the background that Coucou knows");
+                let _ = std::fs::remove_file(&path);
+                return outcome(false, "unsupported");
             }
         }
         crate::log::line(format!("desktop wallpaper: {uri}"));
@@ -184,6 +239,12 @@ pub fn watch_super() {
     std::thread::Builder::new()
         .name("coucou-super-key".into())
         .spawn(move || {
+            // Wayland: no client sees keys that go to another window, XWayland included, so XInput would listen
+            // to nothing. The capture stays one button (`desktop_wallpaper_from_frame`) there.
+            if std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland")) {
+                crate::log::line("desktop wallpaper: Wayland session, the Super key is not watched (use the button)");
+                return;
+            }
             let Ok((conn, screen)) = x11rb::connect(None) else { return };
             let root = conn.setup().roots[screen].root;
             let (min, max) = (conn.setup().min_keycode, conn.setup().max_keycode);
@@ -274,6 +335,24 @@ mod tests {
             .collect();
         assert_eq!(stale(&names, 2), vec!["frame-200.png", "frame-100.png"]);
         assert!(stale(&names, 9).is_empty());
+    }
+
+    #[test]
+    fn the_background_backend_follows_the_desktop() {
+        assert_eq!(backend_for("GNOME"), Some(Backend::Gnome));
+        assert_eq!(backend_for("ubuntu:GNOME"), Some(Backend::Gnome));
+        assert_eq!(backend_for("Zorin:GNOME"), Some(Backend::Gnome));
+        assert_eq!(backend_for("KDE"), Some(Backend::Plasma));
+        assert_eq!(backend_for("kde"), Some(Backend::Plasma));
+        assert_eq!(backend_for("COSMIC"), None);
+        assert_eq!(backend_for("sway"), None);
+        assert_eq!(backend_for(""), None);
+        assert_eq!(backend_for("X-Cinnamon"), None);
+    }
+
+    #[test]
+    fn plasma_gets_the_path_not_a_uri() {
+        assert_eq!(plasma_args(Path::new("/home/a b/frame-5.png")), vec!["/home/a b/frame-5.png".to_string()]);
     }
 
     #[test]

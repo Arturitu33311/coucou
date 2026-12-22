@@ -544,7 +544,16 @@ def anotar(ventana, nota=NOTA):
         f.write(str(ventana))
 
 
+def sin_x11_nativo(entorno=os.environ):
+    """True en una sesión Wayland: aquí todo es X11 (ventanas de escritorio EWMH, xdotool, xprop, mpv con
+    --x11-name) y un compositor Wayland solo ve XWayland. COUCOU_FONDOS_X11=1 lo intenta igualmente por XWayland."""
+    return entorno.get("XDG_SESSION_TYPE", "").lower() == "wayland" and entorno.get("COUCOU_FONDOS_X11") != "1"
+
+
 def servicio():
+    if sin_x11_nativo():
+        sys.exit("sesión Wayland: la rotación de fondos aún es solo X11 (COUCOU_FONDOS_X11=1 prueba por XWayland; "
+                 "ver docs/WAYLAND-PORT.md)")
     candado = abrir_propio(LOCKFILE)
     try:
         fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
