@@ -14,6 +14,7 @@ Escenas: linux-wallpaperengine. Archivos de video: mpv.
 import ctypes
 import fcntl
 import glob
+import shutil
 import json
 import os
 import re
@@ -396,10 +397,23 @@ def lanzar(fondo, fps, mon=None):
 
 def lanzar_wayland(cmd, cwd, tam, pos):
     """Wayland (Plasma): mpv con app-id propio (el motor, por XWayland), y un script de KWin lo pone de fondo."""
-    if cmd[0] == "mpv":
+    capas = con_capas()
+    if capas:
+        cmd = cmd_capa(cmd, os.environ.get("COUCOU_FONDOS_SALIDA", "*"))
+        if cmd[0] == "mpvpaper" and not shutil.which("mpvpaper"):
+            log("falta mpvpaper: sin él no hay fondos en este compositor")
+            return None
+    elif cmd[0] == "mpv":
         cmd = cmd[:1] + ["--wayland-app-id=coucou-fondo"] + cmd[1:]
     p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          preexec_fn=morir_con_el_padre)
+    p.script = None
+    if capas:  # la capa Background ya queda debajo de todo: no hay nada que colocar
+        time.sleep(3)
+        if p.poll() is not None:
+            return None
+        p.ventana = None
+        return p
     p.script = "coucou-fondo-%d" % p.pid
     if not cargar_kwin(p.script, script_kwin(p.pid, *pos, *tam)):
         log("KWin no aceptó el script del fondo")
@@ -580,6 +594,27 @@ def en_wayland(entorno=os.environ):
     return entorno.get("XDG_SESSION_TYPE", "").lower() == "wayland" and entorno.get("COUCOU_FONDOS_X11") != "1"
 
 
+def desktops(entorno=os.environ):
+    return [d.strip().upper() for d in entorno.get("XDG_CURRENT_DESKTOP", "").split(":") if d.strip()]
+
+
+def con_capas(entorno=os.environ):
+    """Wayland con un compositor que ofrece layer-shell (COSMIC, sway, Hyprland...): ni Plasma (KWin) ni GNOME."""
+    return en_wayland(entorno) and not ({"KDE", "GNOME"} & set(desktops(entorno)))
+
+
+def cmd_capa(cmd, salida="*"):
+    """El comando de `lanzar` pasado a lo que pinta en la capa Background: mpv -> mpvpaper (imágenes y videos), el
+    motor de Wallpaper Engine -> su `--screen-root`. `salida` es el nombre de la pantalla ('*' = todas)."""
+    if cmd[0] == "mpv":
+        fondo, opciones = cmd[-1], [a[2:] for a in cmd[1:-2] if a.startswith("--") and "=" in a and not a.startswith(("--x11", "--geometry", "--no-config", "--load-scripts"))]
+        return ["mpvpaper", "-o", " ".join(["no-audio", "load-scripts=no"] + opciones), salida, fondo]
+    if "--window" in cmd:
+        i = cmd.index("--window")
+        return cmd[:i] + ["--screen-root", salida] + cmd[i + 2:]
+    return cmd
+
+
 def script_kwin(pid, x, y, ancho, alto):
     """Script de KWin que, al aparecer la ventana del proceso `pid` (o si ya está), la deja como fondo: debajo de todo,
     sin borde, fuera de barra/selector, en todos los escritorios y sobre el monitor dado. Solo números nuestros."""
@@ -713,9 +748,9 @@ def descargar_kwin(nombre):
 
 
 def servicio():
-    if en_wayland() and "KDE" not in os.environ.get("XDG_CURRENT_DESKTOP", "").upper().split(":"):
-        sys.exit("sesión Wayland sin Plasma: la rotación de fondos solo coloca ventanas con KWin "
-                 "(COUCOU_FONDOS_X11=1 prueba por XWayland; ver docs/WAYLAND-PORT.md)")
+    if en_wayland() and "GNOME" in desktops():
+        sys.exit("GNOME en Wayland no tiene layer-shell ni API de ventanas: la rotación de fondos necesita "
+                 "COUCOU_FONDOS_X11=1 (XWayland) o Plasma/COSMIC; ver docs/WAYLAND-PORT.md")
     candado = abrir_propio(LOCKFILE)
     try:
         fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -732,7 +767,7 @@ def servicio():
     congelado, tapa_seguidas = False, 0
     log("en marcha")
     cubierta = False
-    if en_wayland():
+    if en_wayland() and not con_capas():
         ancho, alto = (int(v) for v in pantalla())
         ox, oy = (int(v) for v in origen())
         cubierta = escuchar_cubierta() and cargar_kwin("coucou-fondo-cubierta", script_cubierta(ox, oy, ancho, alto))

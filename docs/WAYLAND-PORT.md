@@ -33,6 +33,8 @@
 - **Reproductor de escritorio en COSMIC/wlroots** (`platform/linux.rs::prepare_desktop_player`): si el compositor tiene layer-shell y no es Plasma, la ventana es una superficie de la capa **Background** anclada a los cuatro bordes (debajo de todo por construcción) y se muestra siempre (ningún cliente puede listar las ventanas de otros). Atajos de teclado: `KEYBOARD_ON_DEMAND` al buscar. Sin probar en un compositor real; `COUCOU_LAYER_SHELL=0` lo desactiva.
 - **Congelar el fondo tapado en Plasma Wayland** (`rotacion.py`): un segundo script de KWin calcula si las ventanas de otros cubren >= 85 % del monitor (misma rejilla que `cubre`) y avisa por D-Bus a Python (`fr.louisraille.CoucouFondo.Cubierto`, con PyGObject/`Gio`). **El canal KWin→Python está probado de verdad** (bus de sesión real en las pruebas); el cálculo de KWin, no.
 
+- **Fondos rotativos en COSMIC/wlroots** (`rotacion.py`): `con_capas()` detecta el compositor; `cmd_capa()` pasa mpv a `mpvpaper -o "<opciones>" <salida> <archivo>` y el motor de Wallpaper Engine a `--screen-root <salida>` (salida por `COUCOU_FONDOS_SALIDA`, `*` = todas). Requiere `mpvpaper` instalado; sin él lo dice en el log. Sin congelado al taparse. Probado solo el armado de comandos.
+
 ## Sigue sin portar (y por qué)
 - **Video de fondo en COSMIC/wlroots:** mpv no habla layer-shell; haría falta `mpvpaper` o un cliente Wayland propio.
 - **Fondos rotativos en COSMIC/wlroots:** igual (mpvpaper / `linux-wallpaperengine --screen-root` con layer-shell).

@@ -57,6 +57,26 @@ class Sesion(unittest.TestCase):
                              capture_output=True, text=True, timeout=30)
         self.assertEqual(out.stdout.strip().splitlines()[-1:], ["ok"], out.stdout + out.stderr)
 
+    def test_compositores_con_capas(self):
+        self.assertTrue(r.con_capas({"XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "COSMIC"}))
+        self.assertTrue(r.con_capas({"XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "sway"}))
+        self.assertFalse(r.con_capas({"XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "KDE"}))
+        self.assertFalse(r.con_capas({"XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}))
+        self.assertFalse(r.con_capas({"XDG_SESSION_TYPE": "x11", "XDG_CURRENT_DESKTOP": "COSMIC"}))
+
+    def test_el_comando_pasa_a_la_capa_background(self):
+        mpv = ["mpv", "--no-config", "--no-audio", "--loop-file=inf", "--hwdec=auto-safe", "--no-border",
+               "--panscan=1", "--x11-name=coucou-fondo", "--load-scripts=no", "--geometry=1920x1080+0+0", "--", "/f.mp4"]
+        c = r.cmd_capa(mpv, "DP-1")
+        self.assertEqual(c[:2], ["mpvpaper", "-o"])
+        self.assertEqual(c[3:], ["DP-1", "/f.mp4"])
+        for opcion in ("no-audio", "loop-file=inf", "hwdec=auto-safe", "panscan=1"):
+            self.assertIn(opcion, c[2].split())
+        for fuera in ("x11-name", "geometry", "no-config"):
+            self.assertNotIn(fuera, c[2])
+        motor = ["/m/engine", "--window", "1920x1080x0x0", "--assets-dir", "/a", "--silent", "--fps", "30", "/e"]
+        self.assertEqual(r.cmd_capa(motor), ["/m/engine", "--screen-root", "*", "--assets-dir", "/a", "--silent", "--fps", "30", "/e"])
+
     def test_sin_wayland_nada_cambia_y_con_wayland_no_hay_rectangulos(self):
         with unittest.mock.patch.object(r, "en_wayland", return_value=True):
             self.assertEqual(r.rects_visibles(set()), [])
