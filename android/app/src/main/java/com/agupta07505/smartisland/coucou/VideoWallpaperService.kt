@@ -17,7 +17,7 @@ import java.io.File
  * Black-and-white video wallpapers, the same set as the laptop. Files live in `files/fondos/<kind>/` (kind = `lock` or `home`),
  * a loop `<id>.mp4` and a still `<id>.jpg` per wallpaper; a scene without real motion has only the `.jpg`. The saver (flat
  * battery / Android's battery saver, see [WallpaperPowerGate]) shows the still. Everything is silent and pauses off-screen.
- * The set changes when it comes back on screen and [ROTATE_MS] have passed.
+ * The wallpaper changes each time it comes back on screen (see [rotateMs]) and the loop starts at a random point.
  */
 abstract class VideoWallpaperBase(private val kind: String) : WallpaperService() {
     override fun onCreateEngine(): Engine = Eng()
@@ -58,7 +58,12 @@ abstract class VideoWallpaperBase(private val kind: String) : WallpaperService()
                 p.isLooping = true
                 p.setVolume(0f, 0f)
                 p.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
-                p.setOnPreparedListener { it.start() }
+                p.setOnPreparedListener { pl ->
+                    // start somewhere in the loop, not always at second 0
+                    val d = pl.duration
+                    if (d > 2000) runCatching { pl.seekTo((Math.random() * (d - 1500)).toInt()) }
+                    pl.start()
+                }
                 p.setOnErrorListener { _, _, _ -> stopVideo(); drawStill(if (still.exists()) still else null); true }
                 p.prepareAsync()
             }.onFailure { stopVideo(); drawStill(if (still.exists()) still else null) }
@@ -79,24 +84,30 @@ abstract class VideoWallpaperBase(private val kind: String) : WallpaperService()
             } finally { runCatching { holder.unlockCanvasAndPost(c) } }
         }
 
-        /** The id on show: the same until [ROTATE_MS] pass, then a different one. */
+        /** The id on show: a new one each time it comes back on screen (lock) after [rotateMs], going through all of them before repeating. */
         private fun pick(): String? {
             val dir = File(filesDir, "fondos/$kind")
             val ids = dir.listFiles { f -> f.extension == "jpg" }?.map { it.nameWithoutExtension }?.sorted().orEmpty()
             if (ids.isEmpty()) return null
             val now = System.currentTimeMillis()
             val last = lastId[kind]
-            if (last != null && last in ids && now - (lastAt[kind] ?: 0L) < ROTATE_MS) return last
-            val next = (ids - setOfNotNull(last)).ifEmpty { ids }.random()
+            if (last != null && last in ids && now - (lastAt[kind] ?: 0L) < rotateMs) return last
+            val bag = bags.getOrPut(kind) { ArrayList() }
+            bag.retainAll(ids.toSet())
+            if (bag.isEmpty()) { bag.addAll(ids.shuffled()); if (bag.size > 1 && bag.last() == last) bag.reverse() }
+            val next = bag.removeAt(bag.size - 1)
             lastId[kind] = next; lastAt[kind] = now
             return next
         }
     }
 
+    /** Lock: a new wallpaper every time the screen comes on (8 s guard against flicker); home: every 10 minutes. */
+    private val rotateMs: Long get() = if (kind == "lock") 8_000L else 600_000L
+
     private companion object {
-        const val ROTATE_MS = 15 * 60_000L
         val lastId = HashMap<String, String>()
         val lastAt = HashMap<String, Long>()
+        val bags = HashMap<String, ArrayList<String>>()
     }
 }
 
