@@ -65,11 +65,16 @@ abstract class VideoWallpaperBase(private val kind: String) : WallpaperService()
 
         /** One UI never tells the lock wallpaper it was hidden, so the screen itself decides: off = next one, on = show it. */
         private var forceNext = false
+        private var pinned: String? = null   // lock: the picture chosen when the screen went off, kept until the next time it goes off
         private val screenRx = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context, i: android.content.Intent) {
                 when (i.action) {
-                    android.content.Intent.ACTION_SCREEN_OFF -> { forceNext = true; stopVideo() }
-                    android.content.Intent.ACTION_SCREEN_ON -> if (surfaceOk && gl == null && mp == null && stillFile === NONE) show()   // the event can come late: do not restart what is already on
+                    android.content.Intent.ACTION_SCREEN_OFF -> {
+                        // One UI keeps showing the last frame drawn while the screen was off: pick and draw the NEXT picture now
+                        stopVideo(); pinned = null; forceNext = true; pinned = pick()
+                        pinned?.let { if (surfaceOk) drawStill(File(filesDir, "fondos/lock/$it.jpg")) }
+                    }
+                    android.content.Intent.ACTION_SCREEN_ON -> if (surfaceOk && gl == null && mp == null) show()   // the event can come late: do not restart what is already on
                 }
             }
         }
@@ -119,7 +124,7 @@ abstract class VideoWallpaperBase(private val kind: String) : WallpaperService()
             runCatching {
                 val w = if (sw > 0) sw else surfaceHolder.surfaceFrame.width()
                 val h = if (sh > 0) sh else surfaceHolder.surfaceFrame.height()
-                val g = VideoGl(surfaceHolder.surface, w, h, if (clockOn) ClockArt(this@VideoWallpaperBase, w, h) else null)
+                val g = VideoGl(surfaceHolder.surface, w, h, if (clockOn) ClockArt(this@VideoWallpaperBase, w, h, id) else null)
                 val vs = g.start() ?: error("gl")
                 gl = g
                 val p = MediaPlayer()
@@ -154,7 +159,7 @@ abstract class VideoWallpaperBase(private val kind: String) : WallpaperService()
                     bmp.recycle()
                 }
                 if (clockOn) {
-                    val art = ClockArt(this@VideoWallpaperBase, c.width, c.height)
+                    val art = ClockArt(this@VideoWallpaperBase, c.width, c.height, f?.nameWithoutExtension)
                     c.drawBitmap(art.bitmap(), art.x, art.y, null)
                 }
             } finally { runCatching { holder.unlockCanvasAndPost(c) } }
@@ -165,6 +170,7 @@ abstract class VideoWallpaperBase(private val kind: String) : WallpaperService()
             val dir = File(filesDir, "fondos/$kind")
             val ids = dir.listFiles { f -> f.extension == "jpg" }?.map { it.nameWithoutExtension }?.sorted().orEmpty()
             if (ids.isEmpty()) return null
+            if (kind == "lock" && pinned != null && pinned in ids) return pinned
             val now = System.currentTimeMillis()
             val last = lastId[kind]
             if (forceNext) forceNext = false
@@ -200,42 +206,104 @@ class VideoHomeWallpaperService : VideoWallpaperBase("home")
  * The lock clock: thin white time with a soft dark outline (reads on white or black art), the date under it. Top left, under the
  * island and clear of the middle of the picture and of the notifications. Rebuilt when the minute changes.
  */
-internal class ClockArt(ctx: Context, private val sw: Int, private val sh: Int) {
+internal class ClockArt(private val ctx: Context, private val sw: Int, private val sh: Int, id: String?) {
     val x = 0f
-    val y = sh * 0.075f
-    private val bw = sw
-    private val bh = (sw * 0.66f).toInt()
+    val y = 0f
+    /** One clock per picture: style, box and ink colour come from fondos/lock/clock.json (made by analysing where each picture is empty). */
+    private class Cfg(val s: String, val a: String, val bx: Float, val by: Float, val bw: Float, val dark: Boolean)
+    private val cfg: Cfg = runCatching {
+        val o = org.json.JSONObject(File(ctx.filesDir, "fondos/lock/clock.json").readText()).getJSONObject(id ?: "")
+        Cfg(o.getString("s"), o.getString("a"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getDouble("w").toFloat(), o.getString("k") == "k")
+    }.getOrDefault(Cfg("fino", "l", 0.07f, 0.10f, 0.78f, false))
+
     private var bmp: Bitmap? = null
     private var key = -1
-    private val timeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); textSize = sw * 0.34f; color = Color.WHITE
-    }
-    private val timeO = Paint(timeP).apply { style = Paint.Style.STROKE; strokeWidth = sw * 0.016f; color = Color.argb(150, 0, 0, 0); strokeJoin = Paint.Join.ROUND }
-    private val dateP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); textSize = sw * 0.06f; color = Color.WHITE; letterSpacing = 0.12f
-    }
-    private val dateO = Paint(dateP).apply { style = Paint.Style.STROKE; strokeWidth = sw * 0.007f; color = Color.argb(150, 0, 0, 0) }
-    private val tf = SimpleDateFormat("h:mm", Locale.US)
+    private val fg = if (cfg.dark) Color.BLACK else Color.WHITE
+    private val halo = if (cfg.dark) Color.argb(170, 255, 255, 255) else Color.argb(150, 0, 0, 0)
+    private val tf12 = SimpleDateFormat("h:mm", Locale.US)
+    private val tf24 = SimpleDateFormat("HH:mm", Locale.US)
     private val df = SimpleDateFormat("EEE d MMM", Locale("es"))
 
     fun minuteKey(): Int = Calendar.getInstance().let { it.get(Calendar.DAY_OF_YEAR) * 1440 + it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
 
-    /** [bitmap] rebuilt only if the minute changed. */
+    private fun paint(face: Typeface, size: Float, letter: Float = 0f, stroke: Boolean = false, color: Int = fg) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = face; textSize = size; letterSpacing = letter; this.color = color
+        if (stroke) { style = Paint.Style.STROKE; strokeWidth = size * 0.045f; strokeJoin = Paint.Join.ROUND }
+        textAlign = when (cfg.a) { "r" -> Paint.Align.RIGHT; "c" -> Paint.Align.CENTER; else -> Paint.Align.LEFT }
+    }
+    /** Text with a soft halo under it, so it reads on both bright and dark parts of the picture. */
+    private fun txt(c: Canvas, t: String, x: Float, y: Float, face: Typeface, size: Float, letter: Float = 0f) {
+        c.drawText(t, x, y, paint(face, size, letter, true, halo)); c.drawText(t, x, y, paint(face, size, letter))
+    }
+
+    /** [bitmap] rebuilt only if the minute changed: the whole screen, transparent, with the clock drawn where this picture has room. */
     fun bitmap(): Bitmap {
         val k = minuteKey()
-        val b = bmp ?: Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888).also { bmp = it }
+        val b = bmp ?: Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888).also { bmp = it }
         if (k != key) {
             key = k
             b.eraseColor(Color.TRANSPARENT)
             val c = Canvas(b)
             val now = java.util.Date()
-            val t = tf.format(now)
-            val d = df.format(now).uppercase(Locale("es"))
-            val px = sw * 0.07f
-            val tb = sw * 0.34f
-            c.drawText(t, px, tb, timeO); c.drawText(t, px, tb, timeP)
-            val db = tb + sw * 0.1f
-            c.drawText(d, px + sw * 0.01f, db, dateO); c.drawText(d, px + sw * 0.01f, db, dateP)
+            val date = df.format(now).uppercase(Locale("es"))
+            val w = sw.toFloat()
+            val top = cfg.by * sh
+            val left = cfg.bx * w
+            val ax = when (cfg.a) { "r" -> left + cfg.bw * w; "c" -> left + cfg.bw * w / 2f; else -> left }
+            val light = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            val cond = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            when (cfg.s) {
+                "apilado" -> {
+                    val t = tf24.format(now).split(":")
+                    txt(c, t[0], ax, top + w * 0.36f, cond, w * 0.42f)
+                    txt(c, t[1], ax, top + w * 0.70f, cond, w * 0.42f)
+                    txt(c, date, ax, top + w * 0.82f, light, w * 0.045f, 0.2f)
+                }
+                "contorno" -> {
+                    val t = tf12.format(now)
+                    c.drawText(t, ax, top + w * 0.34f, paint(Typeface.create("sans-serif", Typeface.BOLD), w * 0.34f, 0f, true))
+                    txt(c, date, ax, top + w * 0.43f, light, w * 0.045f, 0.3f)
+                }
+                "condensado" -> {
+                    txt(c, tf12.format(now), ax, top + w * 0.30f, cond, w * 0.30f)
+                    txt(c, date, ax, top + w * 0.38f, Typeface.create("sans-serif-medium", Typeface.NORMAL), w * 0.044f, 0.35f)
+                }
+                "serif" -> {
+                    txt(c, tf12.format(now), ax, top + w * 0.22f, Typeface.create(Typeface.SERIF, Typeface.ITALIC), w * 0.22f)
+                    val p = paint(light, 1f); p.strokeWidth = w * 0.004f; p.color = fg; p.alpha = 190
+                    c.drawLine(w * 0.35f, top + w * 0.27f, w * 0.65f, top + w * 0.27f, p)
+                    txt(c, date, ax, top + w * 0.35f, Typeface.create(Typeface.SERIF, Typeface.NORMAL), w * 0.04f, 0.2f)
+                }
+                "mono" -> {
+                    txt(c, tf24.format(now), ax, top + w * 0.17f, Typeface.create(Typeface.MONOSPACE, Typeface.BOLD), w * 0.17f)
+                    txt(c, "> $date", ax, top + w * 0.25f, Typeface.MONOSPACE, w * 0.035f)
+                }
+                "vertical" -> {
+                    c.save(); c.translate(left, top + cfg.bw * 0 + w * 0.72f); c.rotate(-90f)
+                    val t = tf24.format(now)
+                    val p1 = paint(light, w * 0.17f); p1.textAlign = Paint.Align.LEFT
+                    val p1o = paint(light, w * 0.17f, 0f, true, halo); p1o.textAlign = Paint.Align.LEFT
+                    c.drawText(t, 0f, w * 0.16f, p1o); c.drawText(t, 0f, w * 0.16f, p1)
+                    val p2 = paint(light, w * 0.04f, 0.3f); p2.textAlign = Paint.Align.LEFT
+                    val p2o = paint(light, w * 0.04f, 0.3f, true, halo); p2o.textAlign = Paint.Align.LEFT
+                    c.drawText(date, 0f, w * 0.23f, p2o); c.drawText(date, 0f, w * 0.23f, p2)
+                    c.restore()
+                }
+                "barra" -> {
+                    txt(c, tf12.format(now), ax, top + w * 0.17f, light, w * 0.17f)
+                    val cal = Calendar.getInstance(); val frac = (cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)) / 1440f
+                    val bp = Paint(Paint.ANTI_ALIAS_FLAG)
+                    val bx0 = left; val bw = cfg.bw * w; val by = top + w * 0.215f
+                    bp.color = halo; c.drawRoundRect(bx0 - 1f, by - 1f, bx0 + bw + 1f, by + w * 0.01f + 1f, 9f, 9f, bp)
+                    bp.color = fg; bp.alpha = 90; c.drawRoundRect(bx0, by, bx0 + bw, by + w * 0.008f, 9f, 9f, bp)
+                    bp.alpha = 255; c.drawRoundRect(bx0, by, bx0 + bw * frac, by + w * 0.008f, 9f, 9f, bp)
+                    txt(c, "$date · ${(frac * 100).toInt()}% DEL DÍA", ax, top + w * 0.28f, light, w * 0.034f, 0.14f)
+                }
+                else -> {   // fino
+                    txt(c, tf12.format(now), ax, top + w * 0.20f, light, w * 0.22f)
+                    txt(c, date, ax + (if (cfg.a == "l") w * 0.01f else 0f), top + w * 0.275f, light, w * 0.042f, 0.14f)
+                }
+            }
         }
         return b
     }
