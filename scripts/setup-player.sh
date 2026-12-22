@@ -77,7 +77,6 @@ done
   echo "# Written by scripts/setup-player.sh — used only by Coucou's player (through mpv)."
   echo "--force-ipv4"
   if [ -n "$node_bin" ]; then echo "--js-runtimes node:$node_bin"; fi
-  [ -d "$HOME/.config/BraveSoftware/Brave-Browser" ] && echo "--cookies-from-browser brave" # YouTube sometimes asks for a sign-in (bot check): the browser's own session answers it
 } > "$CONF_DIR/yt-dlp.conf"
 if [ -n "$node_bin" ]; then
   echo "   $CONF_DIR/yt-dlp.conf (IPv4 first, JavaScript runtime $node_bin)"
