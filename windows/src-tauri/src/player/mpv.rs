@@ -287,6 +287,65 @@ async fn query(stream: UnixStream, args: &[&str]) -> Result<Value, String> {
     }
 }
 
+/// A Wayland session on a compositor with layer-shell that is neither Plasma (KWin script) nor GNOME (none):
+/// COSMIC, sway, Hyprland... There the video is painted by `mpvpaper` on the Background layer.
+pub fn layer_session() -> bool {
+    layer_compositor()
+}
+
+fn layer_compositor() -> bool {
+    let wayland = std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"));
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_uppercase();
+    wayland && !desktop.split(':').any(|d| d == "KDE" || d == "GNOME")
+}
+
+fn have_mpvpaper() -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("mpvpaper").is_file()))
+}
+
+/// Whether the desktop player's video can be shown on this layer-shell compositor: `mpvpaper` is installed.
+pub fn video_on_layers() -> bool {
+    layer_compositor() && have_mpvpaper()
+}
+
+/// The program and arguments of the video mpv. `wid` > 0 draws into that X11 window; 0 means no window to draw
+/// into: on a layer-shell compositor with `mpvpaper` the picture goes on the Background layer (the player sits on the
+/// Bottom layer above it); anywhere else (Plasma) mpv opens a window of its own that a KWin script keeps below.
+fn video_launch(wid: u64, sock: &Path, layers: bool, mpvpaper: bool) -> (&'static str, Vec<String>) {
+    // No user/system scripts: /etc/mpv/scripts/mpris.so (mpv-mpris) would put this silent copy on
+    // MPRIS as a second "song", which the pill, the wallpaper and play/pause then took for the real one.
+    let mut opts: Vec<String> = [
+        "load-scripts=no", "ytdl=no", "no-audio", "idle=yes", "loop-file=inf", "hwdec=auto-safe", "panscan=1.0",
+        // black and white, like the wallpapers and the rest of the desktop
+        "saturation=-100", "osc=no", "osd-level=0",
+        // the lyrics on a TV are the video's subtitles (desktop_video_lyrics): big, white, outlined, low on the picture
+        "sub-auto=no", "sub-font-size=58", "sub-bold=yes", "sub-color=#FFFFFF", "sub-border-color=#000000",
+        "sub-border-size=3.5", "sub-pos=90", "input-default-bindings=no", "input-vo-keyboard=no", "input-cursor=no",
+        "cursor-autohide=no",
+        // mpv keeps the screen on by faking activity every 10 s, which also made this computer look in use (and
+        // take Mochi from the phone). The screen is kept on by `awake::set` instead.
+        "stop-screensaver=no",
+        // mpv 0.37 takes the colour itself (newer ones split it into --background=color + --background-color)
+        "background=#000000",
+    ]
+    .iter()
+    .map(|o| o.to_string())
+    .collect();
+    opts.push(format!("input-ipc-server={}", sock.display()));
+    if wid == 0 && layers && mpvpaper {
+        // mpvpaper needs a file to start with: a black frame, replaced by the first `loadfile`
+        return ("mpvpaper", vec!["-o".into(), opts.join(" "), "*".into(), "av://lavfi:color=c=black".into()]);
+    }
+    let mut args: Vec<String> = Vec::new();
+    if wid == 0 {
+        args.extend(["--wayland-app-id=coucou-video", "--title=Coucou video", "--no-border"].map(String::from));
+    } else {
+        args.push(format!("--wid={wid}"));
+    }
+    args.extend(opts.into_iter().map(|o| format!("--{o}")));
+    ("mpv", args)
+}
+
 /// The video mpv: no sound, hardware decoding, filling the window (cropped, never letterboxed), no
 /// on-screen controls, no input of its own. It plays URLs videod already resolved.
 fn launch_video_mpv(sock: &Path, wid: u64) -> io::Result<()> {
@@ -297,45 +356,9 @@ fn launch_video_mpv(sock: &Path, wid: u64) -> io::Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    let mut cmd = Command::new("mpv");
-    if wid == 0 {
-        // Plasma on Wayland has no window id to draw into: mpv opens a window of its own and a KWin script
-        // (desktop_player/kwin.rs) keeps it under the player, by its app id.
-        cmd.arg("--wayland-app-id=coucou-video").arg("--title=Coucou video").arg("--no-border");
-    } else {
-        cmd.arg(format!("--wid={wid}"));
-    }
-    // No user/system scripts: /etc/mpv/scripts/mpris.so (mpv-mpris) would put this silent copy on
-    // MPRIS as a second "song", which the pill, the wallpaper and play/pause then took for the real one.
-    cmd.arg("--load-scripts=no")
-        .arg("--ytdl=no")
-        .arg("--no-audio")
-        .arg("--idle=yes")
-        .arg("--loop-file=inf")
-        .arg("--hwdec=auto-safe")
-        .arg("--panscan=1.0")
-        // black and white, like the wallpapers and the rest of the desktop
-        .arg("--saturation=-100")
-        .arg("--osc=no")
-        .arg("--osd-level=0")
-        // the lyrics on a TV are the video\'s subtitles (desktop_video_lyrics): big, white, outlined, low on the picture
-        .arg("--sub-auto=no")
-        .arg("--sub-font-size=58")
-        .arg("--sub-bold=yes")
-        .arg("--sub-color=#FFFFFF")
-        .arg("--sub-border-color=#000000")
-        .arg("--sub-border-size=3.5")
-        .arg("--sub-pos=90")
-        .arg("--input-default-bindings=no")
-        .arg("--input-vo-keyboard=no")
-        .arg("--input-cursor=no")
-        .arg("--cursor-autohide=no")
-        // mpv keeps the screen on by faking activity every 10 s, which also made this computer look in use (and
-        // take Mochi from the phone). The screen is kept on by `awake::set` instead.
-        .arg("--stop-screensaver=no")
-        // mpv 0.37 takes the colour itself (newer ones split it into --background=color + --background-color)
-        .arg("--background=#000000")
-        .arg(format!("--input-ipc-server={}", sock.display()));
+    let (program, args) = video_launch(wid, sock, layer_compositor(), have_mpvpaper());
+    let mut cmd = Command::new(program);
+    cmd.args(args);
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     unsafe {
         cmd.pre_exec(|| {
@@ -469,6 +492,25 @@ fn launch_mpv(sock: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn video_goes_to_mpvpaper_only_on_layers_without_a_window() {
+        let sock = Path::new("/run/v.sock");
+        let (prog, args) = video_launch(0, sock, true, true);
+        assert_eq!(prog, "mpvpaper");
+        assert_eq!(args[0], "-o");
+        assert!(args[1].contains("input-ipc-server=/run/v.sock") && args[1].contains("saturation=-100"));
+        assert_eq!(args[2], "*");
+        // Plasma: mpv with its own window, found by the KWin script through the app id
+        let (prog, args) = video_launch(0, sock, false, true);
+        assert_eq!(prog, "mpv");
+        assert!(args.contains(&"--wayland-app-id=coucou-video".to_string()) && args.contains(&"--no-border".to_string()));
+        // X11: drawn into the GTK window
+        let (prog, args) = video_launch(77, sock, false, false);
+        assert_eq!(prog, "mpv");
+        assert_eq!(args[0], "--wid=77");
+        assert!(args.contains(&"--input-ipc-server=/run/v.sock".to_string()));
+    }
+
     use super::*;
     use std::sync::{Arc, Mutex};
     use std::time::Instant;

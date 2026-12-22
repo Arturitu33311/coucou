@@ -70,3 +70,7 @@ Límite conocido: el orden entre dos ventanas `keepBelow` (video bajo la página
 - Portal GlobalShortcuts y app id: PR Louis-CFM/coucou #367; issues de rivet #209, NexQ #222, rune #2.
 - Fondos de video: Fresco (README), Papyrus, `mpvpaper`, Smart Video Wallpaper Reborn. Layer-shell: `tauri-plugin-widgets` (docs.rs), wiki de niri (capas).
 - KWin por script: `kdotool` (jinliu/kdotool), discusiones de discuss.kde.org (kdotool, ventana activa en Wayland).
+
+## Video del escritorio en compositores de capas (COSMIC, sway, Hyprland)
+
+`player/mpv.rs::video_launch` lanza el video con `mpvpaper -o "<opciones de mpv>" '*' av://lavfi:color=c=black` cuando la sesion es Wayland, no es KDE ni GNOME y `mpvpaper` esta en el PATH; el reproductor queda en la capa Bottom encima. `video.rs::window_xid` devuelve 0 en ese caso y `None` si falta `mpvpaper` (no se muestra video, nunca una ventana de mpv suelta). Cubierto por prueba unitaria de los argumentos. **No ejecutado**: `mpvpaper` no se pudo compilar aqui (auto mode lo bloqueo), asi que falta verificar en la PC nueva que acepta `input-ipc-server` dentro de `-o` y que `loadfile` por el socket cambia el video. Limitacion conocida: una ruta del socket con espacios romperia el `-o`.

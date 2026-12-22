@@ -520,6 +520,11 @@ mod imp {
         ) {
             return Some(0);
         }
+        // COSMIC, sway...: no X11 window either. With `mpvpaper` the picture goes on the Background layer; without
+        // it there is no way to put a video behind the player, so none is shown (never a loose mpv window).
+        if crate::player::mpv::layer_session() {
+            return crate::player::mpv::video_on_layers().then_some(0);
+        }
         let geo = crate::desktop_player::window::video_geometry(app)?;
         let (tx, rx) = std::sync::mpsc::channel();
         let app2 = app.clone();
