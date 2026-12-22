@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use super::{geometry_scales_to_logical, player_monitor_rect, zoom_for, Geometry, MonitorInfo};
+use super::{geometry_scales_to_logical, player_monitor_rect, primary_monitor_rect, zoom_for, Geometry, MonitorInfo};
 
 pub const LABEL: &str = "desktop-player";
 
@@ -56,6 +56,19 @@ fn monitors(app: &AppHandle) -> Vec<MonitorInfo> {
 /// The geometry, in logical pixels, of the monitor the player goes on (see `player_monitor_rect`).
 pub fn player_geometry(app: &AppHandle) -> Option<Geometry> {
     player_monitor_rect(&monitors(app)).map(|m| geometry_scales_to_logical(&m))
+}
+
+/// The player monitor's place in physical pixels (x, y, width, height), as X11 puts it: the part of the desktop whose
+/// windows decide whether the player shows.
+pub fn player_rect(app: &AppHandle) -> Option<(i32, i32, u32, u32)> {
+    player_monitor_rect(&monitors(app)).map(|m| (m.x, m.y, m.w, m.h))
+}
+
+/// Whether the player is on a monitor other than the primary one (a TV): the primary one then keeps the animated
+/// wallpaper (Hidamari) with its clock and battery, and Coucou must not stop it.
+pub fn on_other_monitor(app: &AppHandle) -> bool {
+    let all = monitors(app);
+    player_monitor_rect(&all) != primary_monitor_rect(&all)
 }
 
 /// Shows the window on the player's monitor, over the wallpaper; it is made
@@ -221,6 +234,9 @@ mod linux {
         // Mapping raises it (prepare_desktop_player); shown already, this does.
         platform::raise_desktop_player(&win);
         announce(app, true);
+        if super::on_other_monitor(app) {
+            crate::desktop_player::visibility::ensure_hidamari();
+        }
     }
 
     pub fn hide(app: &AppHandle) {

@@ -24,6 +24,7 @@ HOME = os.path.expanduser("~")
 YTDLP_ZIP = os.path.join(HOME, ".local/bin/yt-dlp")
 YTDLP_CONF = os.path.join(HOME, ".config/coucou/yt-dlp.conf")
 CACHE_FILE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "coucou", "videos.json")
+ASK_GAP_S = 1.0  # seconds between two yt-dlp requests to YouTube
 VIDEO_FORMAT = "bestvideo[height<=?720][vcodec^=avc1]/bestvideo[height<=?720]/best[height<=?720]"
 
 # Words that mark another cut of the song: live takes, remixes... (excluded). A word in the song's own title (a
@@ -545,6 +546,7 @@ class Resolver:
                          noprogress=True, logger=_Quiet())
         self.ytm = YTMusic()
         self.lock = threading.Lock()
+        self.gate, self.last_ask = threading.Lock(), 0.0
         self.cache = {"picks": {}, "urls": {}}
         try:
             with open(CACHE_FILE) as f:
@@ -568,8 +570,15 @@ class Resolver:
         # YouTube answers "Sign in to confirm you are not a bot" in bursts, then lets the same request through a
         # moment later: yt-dlp prints the error and hands back None, so it is asked again a little later.
         for wait in (1.5, 4.0, None):
-            with self.yt_dlp.YoutubeDL(dict(self.opts, format=fmt)) as y:
-                info = y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+            # one request at a time, a little apart: the current video, the next one's and the offset check asked
+            # together are what sets the bot check off
+            with self.gate:
+                time.sleep(max(0.0, self.last_ask + ASK_GAP_S - time.monotonic()))
+                try:
+                    with self.yt_dlp.YoutubeDL(dict(self.opts, format=fmt)) as y:
+                        info = y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+                finally:
+                    self.last_ask = time.monotonic()
             if info:
                 return info
             if wait:
