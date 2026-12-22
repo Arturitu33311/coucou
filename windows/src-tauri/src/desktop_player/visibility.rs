@@ -329,6 +329,7 @@ mod linux {
         let mut watched = HashSet::new();
         let (mut last, tv_first, first) = compute(&c, &a, root, &mut watched, window::player_rect(app), window::video_rect(app));
         let mut last_tv = tv_first;
+        window::prepare(app);
         video::follow_tv(app, tv_first);
         let mut above = foreign_desktop_above(&first);
         // true once we have dealt with the Hidamari window that is present (not before our window shows)

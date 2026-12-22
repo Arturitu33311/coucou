@@ -121,6 +121,20 @@ pub fn separate_video(app: &AppHandle) -> bool {
     video_monitor_rect(&all) != primary_monitor_rect(&all)
 }
 
+/// Makes the player's page (hidden) without showing it: it asks for the song's video and feeds the TV, which must
+/// work with the laptop covered by windows. Any thread.
+pub fn prepare(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = linux::ensure(&handle);
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+}
+
 /// Shows the window on the primary monitor, over the wallpaper; it is made
 /// (hidden) the first time. Where it cannot be made it stays off. Any thread.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // called by the watcher, Linux only
