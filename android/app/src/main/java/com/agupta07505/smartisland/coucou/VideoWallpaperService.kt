@@ -63,8 +63,31 @@ abstract class VideoWallpaperBase(private val kind: String) : WallpaperService()
             override fun run() { if (visible && gl == null && stillFile !== NONE) drawStill(stillFile); ui.postDelayed(this, 60_000L) }
         }
 
-        override fun onCreate(surfaceHolder: SurfaceHolder) { super.onCreate(surfaceHolder); gate.start() }
-        override fun onDestroy() { ui.removeCallbacks(minuteTick); gate.stop(); stopVideo(); super.onDestroy() }
+        /** One UI never tells the lock wallpaper it was hidden, so the screen itself decides: off = next one, on = show it. */
+        private var forceNext = false
+        private val screenRx = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, i: android.content.Intent) {
+                when (i.action) {
+                    android.content.Intent.ACTION_SCREEN_OFF -> { forceNext = true; stopVideo() }
+                    android.content.Intent.ACTION_SCREEN_ON -> if (surfaceOk) show()
+                }
+            }
+        }
+
+        override fun onCreate(surfaceHolder: SurfaceHolder) {
+            super.onCreate(surfaceHolder); gate.start()
+            if (kind == "lock") {
+                val f = android.content.IntentFilter().apply {
+                    addAction(android.content.Intent.ACTION_SCREEN_OFF); addAction(android.content.Intent.ACTION_SCREEN_ON)
+                }
+                androidx.core.content.ContextCompat.registerReceiver(this@VideoWallpaperBase, screenRx, f, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+            }
+        }
+        override fun onDestroy() {
+            ui.removeCallbacks(minuteTick); gate.stop(); stopVideo()
+            if (kind == "lock") runCatching { unregisterReceiver(screenRx) }
+            super.onDestroy()
+        }
 
         override fun onSurfaceCreated(holder: SurfaceHolder) { surfaceOk = true; if (visible) show() }
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -144,7 +167,8 @@ abstract class VideoWallpaperBase(private val kind: String) : WallpaperService()
             if (ids.isEmpty()) return null
             val now = System.currentTimeMillis()
             val last = lastId[kind]
-            if (last != null && last in ids && now - (lastAt[kind] ?: 0L) < rotateMs) return last
+            if (forceNext) forceNext = false
+            else if (last != null && last in ids && now - (lastAt[kind] ?: 0L) < rotateMs) return last
             val bag = bags.getOrPut(kind) { ArrayList() }
             bag.retainAll(ids.toSet())
             if (bag.isEmpty()) { bag.addAll(ids.shuffled()); if (bag.size > 1 && bag.last() == last) bag.reverse() }
