@@ -180,3 +180,16 @@ class Listas(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MonitorReproductor(unittest.TestCase):
+    def test_la_tv_es_para_el_reproductor_y_la_laptop_se_queda_con_el_fondo(self):
+        lineas = [" 0: +*eDP-1 1920/344x1080/193+222+2160  eDP-1", " 1: +HDMI-1 3840/1872x2160/1053+0+0  HDMI-1"]
+        self.assertEqual(r.monitor_reproductor(lineas), (3840, 2160, 0, 0))
+
+    def test_con_un_solo_monitor_es_el_principal(self):
+        self.assertEqual(r.monitor_reproductor([" 0: +*eDP-1 1920/344x1080/193+0+0  eDP-1"]), (1920, 1080, 0, 0))
+
+    def test_sin_lectura_none(self):
+        self.assertIsNone(r.monitor_reproductor([]))
+

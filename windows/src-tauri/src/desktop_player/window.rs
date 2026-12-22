@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use super::{geometry_scales_to_logical, primary_monitor_rect, Geometry, MonitorInfo};
+use super::{geometry_scales_to_logical, player_monitor_rect, zoom_for, Geometry, MonitorInfo};
 
 pub const LABEL: &str = "desktop-player";
 
@@ -53,12 +53,12 @@ fn monitors(app: &AppHandle) -> Vec<MonitorInfo> {
         .collect()
 }
 
-/// The primary monitor's geometry, in logical pixels.
-pub fn primary_geometry(app: &AppHandle) -> Option<Geometry> {
-    primary_monitor_rect(&monitors(app)).map(|m| geometry_scales_to_logical(&m))
+/// The geometry, in logical pixels, of the monitor the player goes on (see `player_monitor_rect`).
+pub fn player_geometry(app: &AppHandle) -> Option<Geometry> {
+    player_monitor_rect(&monitors(app)).map(|m| geometry_scales_to_logical(&m))
 }
 
-/// Shows the window on the primary monitor, over the wallpaper; it is made
+/// Shows the window on the player's monitor, over the wallpaper; it is made
 /// (hidden) the first time. Where it cannot be made it stays off. Any thread.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // called by the watcher, Linux only
 pub fn show(app: &AppHandle) {
@@ -117,7 +117,7 @@ mod linux {
 
     use tauri::{AppHandle, LogicalPosition, LogicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-    use super::{announce, primary_geometry, window, LABEL};
+    use super::{announce, player_geometry, window, zoom_for, LABEL};
     use crate::platform;
 
     /// Set once making the window failed or the display is not X11: never tried again.
@@ -148,7 +148,7 @@ mod linux {
             crate::log::line("desktop player: not an X11 session, off");
             return None;
         }
-        let Some(geo) = primary_geometry(app) else {
+        let Some(geo) = player_geometry(app) else {
             // Not cached: the monitors may simply not be known yet.
             crate::log::line("desktop player: no monitor geometry yet, window not made");
             return None;
@@ -208,10 +208,11 @@ mod linux {
             }
             return;
         };
-        // The primary monitor may have changed since the window was made.
-        if let Some(geo) = primary_geometry(app) {
+        // The monitor may have changed since the window was made (a TV plugged in or out).
+        if let Some(geo) = player_geometry(app) {
             let _ = win.set_position(LogicalPosition::new(geo.x, geo.y));
             let _ = win.set_size(LogicalSize::new(geo.w, geo.h));
+            let _ = win.set_zoom(zoom_for(&geo));
         }
         if win.show().is_err() {
             announce(app, false);

@@ -214,6 +214,7 @@ mod linux {
     pub struct Atoms {
         stacking: u32,
         current_desktop: u32,
+        geometry: u32,
         wm_desktop: u32,
         wm_state: u32,
         hidden: u32,
@@ -233,6 +234,7 @@ mod linux {
         Ok(Atoms {
             stacking: atom(c, "_NET_CLIENT_LIST_STACKING")?,
             current_desktop: atom(c, "_NET_CURRENT_DESKTOP")?,
+            geometry: atom(c, "_NET_DESKTOP_GEOMETRY")?,
             wm_desktop: atom(c, "_NET_WM_DESKTOP")?,
             wm_state: atom(c, "_NET_WM_STATE")?,
             hidden: atom(c, "_NET_WM_STATE_HIDDEN")?,
@@ -305,6 +307,7 @@ mod linux {
         loop {
             let retrying = retry_wanted(above, raises);
             let mut relevant = retrying;
+            let mut refit = false; // a monitor was plugged in or out: the player moves to the right one
             let mut next = if retrying {
                 // no event comes when a raise did not stick: look again soon
                 std::thread::sleep(std::time::Duration::from_millis(400));
@@ -315,6 +318,7 @@ mod linux {
             // Drain what is already queued so a burst costs one recompute.
             while let Some(ev) = next {
                 if let Event::PropertyNotify(p) = ev {
+                    refit |= p.window == root && p.atom == a.geometry;
                     relevant |= if p.window == root {
                         p.atom == a.stacking || p.atom == a.current_desktop
                     } else {
@@ -322,6 +326,9 @@ mod linux {
                     };
                 }
                 next = c.poll_for_event()?;
+            }
+            if refit && window::is_shown() {
+                window::show(app);
             }
             if !relevant {
                 continue;

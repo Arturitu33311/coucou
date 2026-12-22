@@ -565,8 +565,16 @@ class Resolver:
             pass
 
     def extract(self, video_id, fmt):
-        with self.yt_dlp.YoutubeDL(dict(self.opts, format=fmt)) as y:
-            return y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+        # YouTube answers "Sign in to confirm you are not a bot" in bursts, then lets the same request through a
+        # moment later: yt-dlp prints the error and hands back None, so it is asked again a little later.
+        for wait in (1.5, 4.0, None):
+            with self.yt_dlp.YoutubeDL(dict(self.opts, format=fmt)) as y:
+                info = y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+            if info:
+                return info
+            if wait:
+                time.sleep(wait)
+        raise RuntimeError("red: YouTube did not give the stream (bot check?)")
 
     def stream(self, video_id):
         """The picture stream's URL, from the cache while it has not expired."""

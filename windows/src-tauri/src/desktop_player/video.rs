@@ -396,10 +396,10 @@ mod imp {
         }
     }
 
-    /// The video window's X id, making the window (hidden, desktop level, the primary monitor's size)
+    /// The video window's X id, making the window (hidden, desktop level, the player monitor's size)
     /// on the main thread the first time.
     fn window_xid(app: &AppHandle) -> Option<u64> {
-        let geo = crate::desktop_player::window::primary_geometry(app)?;
+        let geo = crate::desktop_player::window::player_geometry(app)?;
         let (tx, rx) = std::sync::mpsc::channel();
         let app2 = app.clone();
         app.run_on_main_thread(move || {
@@ -444,6 +444,11 @@ mod imp {
             WINDOW.with(|cell| {
                 let Some(win) = cell.borrow().clone() else { return };
                 if shown {
+                    // the player's monitor may have changed since the window was made
+                    if let Some(geo) = crate::desktop_player::window::player_geometry(&app2) {
+                        win.move_(geo.x as i32, geo.y as i32);
+                        win.resize(geo.w as i32, geo.h as i32);
+                    }
                     win.show();
                     crate::desktop_player::window::raise(&app2);
                     // GNOME places a window that maps above the desktop-level ones, and not always before the

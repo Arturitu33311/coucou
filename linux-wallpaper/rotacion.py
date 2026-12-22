@@ -165,12 +165,12 @@ def a_la_vista(ventana):
 def lanzar(fondo, fps):
     """Arranca el fondo y lo convierte en ventana de escritorio. Devuelve el proceso, o None si falló."""
     if os.path.isdir(fondo):
-        cmd = [str(MOTOR), "--window", "0x0x%sx%s" % pantalla(), "--assets-dir", str(ASSETS),
+        cmd = [str(MOTOR), "--window", "%sx%sx%sx%s" % tuple(pantalla()[i] for i in (2, 3, 0, 1)), "--assets-dir", str(ASSETS),
                "--silent", "--no-audio-processing", "--fps", str(fps), fondo]
         cwd = str(MOTOR.parent)
     else:
         cmd = ["mpv", "--no-config", "--no-audio", "--loop-file=inf", "--hwdec=auto-safe", "--no-border",
-               "--panscan=1", "--load-scripts=no", "--geometry=%sx%s+0+0" % pantalla(), "--", fondo]
+               "--panscan=1", "--load-scripts=no", "--geometry=%sx%s+%s+%s" % pantalla(), "--", fondo]
         cwd = None
     activa = sh("xdotool", "getactivewindow")
     if not a_la_vista(activa):
@@ -240,9 +240,30 @@ def ordenar(fondo):
         sh("xdotool", "windowraise", reproductor)
 
 
+def monitor_reproductor(lineas):
+    """(ancho, alto, x, y) del monitor del reproductor de Coucou, de `xrandr --listmonitors`: el mayor que no es el
+    principal (una TV por HDMI); sin otro, el principal. Es la misma regla que `player_monitor_rect` de Coucou.
+    None si no se pudo leer."""
+    monitores = []
+    for linea in lineas:
+        m = re.match(r"\s*\d+:\s+\+(\*?)\S+\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", linea)
+        if m:
+            monitores.append((bool(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5))))
+    if not monitores:
+        return None
+    principal = next((m for m in monitores if m[0]), monitores[0])
+    otros = [m for m in monitores if m is not principal]
+    elegido = max(otros, key=lambda m: m[1] * m[2]) if otros else principal
+    return elegido[1:]
+
+
 def pantalla():
+    """(ancho, alto, x, y) como texto, para el motor y para mpv."""
+    elegido = monitor_reproductor(sh("xrandr", "--listmonitors").splitlines()[1:])
+    if elegido:
+        return tuple(str(n) for n in elegido)
     ancho, _, alto = sh("xdotool", "getdisplaygeometry").partition(" ")
-    return (ancho or "1920", alto or "1080")
+    return (ancho or "1920", alto or "1080", "0", "0")
 
 
 def parar(p):
