@@ -202,6 +202,32 @@
         </service>
 
         <service
+            android:name=".coucou.VideoLockWallpaperService"
+            android:exported="true"
+            android:label="Coucou B/N bloqueo"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/coucou_home_wallpaper" />
+        </service>
+
+        <service
+            android:name=".coucou.VideoHomeWallpaperService"
+            android:exported="true"
+            android:label="Coucou B/N inicio"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/coucou_home_wallpaper" />
+        </service>
+
+        <service
             android:name=".service.SmartIslandNotificationListenerService"
             android:exported="true"
             android:label="Coucou"
