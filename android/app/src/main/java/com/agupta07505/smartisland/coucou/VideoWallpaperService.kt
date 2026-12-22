@@ -221,7 +221,7 @@ internal class ClockArt(private val ctx: Context, private val sw: Int, private v
     private val fg = if (cfg.dark) Color.BLACK else Color.WHITE
     private val halo = if (cfg.dark) Color.argb(170, 255, 255, 255) else Color.argb(150, 0, 0, 0)
     private val tf12 = SimpleDateFormat("h:mm", Locale.US)
-    private val tf24 = SimpleDateFormat("HH:mm", Locale.US)
+    private val tf24 = SimpleDateFormat("h:mm", Locale.US)
     private val df = SimpleDateFormat("EEE d MMM", Locale("es"))
 
     fun minuteKey(): Int = Calendar.getInstance().let { it.get(Calendar.DAY_OF_YEAR) * 1440 + it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
