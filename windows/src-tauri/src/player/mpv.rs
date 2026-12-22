@@ -376,7 +376,13 @@ fn command_json_observe(property: &str) -> String {
 pub async fn play_ytmusic(video_id: &str) -> Result<(), String> {
     let sock = socket_path();
     let s2 = sock.clone();
-    play_at(&sock, move || launch_mpv(&s2), video_id, SETTLE).await
+    let first = play_at(&sock, move || launch_mpv(&s2), video_id, SETTLE).await;
+    // a saved stream that no longer plays (the network changed): looked up again, once
+    if first.is_err() && super::warm::forget(video_id) {
+        let s2 = sock.clone();
+        return play_at(&sock, move || launch_mpv(&s2), video_id, SETTLE).await;
+    }
+    first
 }
 
 pub async fn pause() -> Result<(), String> {
@@ -403,10 +409,12 @@ fn launch_mpv(sock: &Path) -> io::Result<()> {
     cmd.arg("--no-video")
         .arg("--idle=yes")
         .arg(format!("--input-ipc-server={}", sock.display()))
-        // the next song's sound is opened before this one ends
-        .arg("--prefetch-playlist=yes")
+        // no --prefetch-playlist: mpv opens the page URL without yt-dlp and fails; warm.rs does that job
         .arg("--ytdl-format=bestaudio");
-    if let Some(opt) = ytdl_opt(home.as_deref()) {
+    let real = home.as_deref().map(|h| h.join(".local/bin/yt-dlp")).filter(|p| p.is_file());
+    if let Some(saved) = real.as_deref().and_then(super::warm::install_script) {
+        cmd.arg(format!("--script-opts=ytdl_hook-ytdl_path={}", saved.display()));
+    } else if let Some(opt) = ytdl_opt(home.as_deref()) {
         cmd.arg(opt);
     }
     if let Some(opt) = ytdl_config_opt(home.as_deref()) {
