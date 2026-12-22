@@ -64,13 +64,6 @@ pub fn player_rect(app: &AppHandle) -> Option<(i32, i32, u32, u32)> {
     player_monitor_rect(&monitors(app)).map(|m| (m.x, m.y, m.w, m.h))
 }
 
-/// Whether the player is on a monitor other than the primary one (a TV): the primary one then keeps the animated
-/// wallpaper (Hidamari) with its clock and battery, and Coucou must not stop it.
-pub fn on_other_monitor(app: &AppHandle) -> bool {
-    let all = monitors(app);
-    player_monitor_rect(&all) != primary_monitor_rect(&all)
-}
-
 /// Shows the window on the player's monitor, over the wallpaper; it is made
 /// (hidden) the first time. Where it cannot be made it stays off. Any thread.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // called by the watcher, Linux only
@@ -234,9 +227,6 @@ mod linux {
         // Mapping raises it (prepare_desktop_player); shown already, this does.
         platform::raise_desktop_player(&win);
         announce(app, true);
-        if super::on_other_monitor(app) {
-            crate::desktop_player::visibility::ensure_hidamari();
-        }
     }
 
     pub fn hide(app: &AppHandle) {
