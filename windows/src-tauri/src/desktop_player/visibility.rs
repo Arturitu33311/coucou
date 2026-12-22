@@ -223,7 +223,7 @@ pub fn start(app: tauri::AppHandle) {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use crate::desktop_player::window;
+    use crate::desktop_player::{video, window};
     use std::collections::HashSet;
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask, Window};
@@ -300,7 +300,8 @@ mod linux {
     }
 
     /// (desktop in view, the stacking list read)
-    fn compute(c: &RustConnection, a: &Atoms, root: Window, watched: &mut HashSet<Window>, area: Option<Area>) -> (bool, Vec<Win>) {
+    /// (desktop in view on the player\'s monitor, the same on the video\'s monitor, the stacking list read)
+    fn compute(c: &RustConnection, a: &Atoms, root: Window, watched: &mut HashSet<Window>, area: Option<Area>, tv: Option<Area>) -> (bool, bool, Vec<Win>) {
         let current = cards(c, root, a.current_desktop, AtomEnum::CARDINAL, 1).first().copied().unwrap_or(0);
         let me = std::process::id();
         let mut wins = Vec::new();
@@ -315,7 +316,7 @@ mod linux {
             }
             wins.push(read_win(c, a, root, id, me));
         }
-        (desktop_visible_on(&wins, current, area), wins)
+        (desktop_visible_on(&wins, current, area), desktop_visible_on(&wins, current, tv), wins)
     }
 
     pub fn run(app: &tauri::AppHandle) -> R<()> {
@@ -326,7 +327,9 @@ mod linux {
         c.flush()?;
 
         let mut watched = HashSet::new();
-        let (mut last, first) = compute(&c, &a, root, &mut watched, window::player_rect(app));
+        let (mut last, tv_first, first) = compute(&c, &a, root, &mut watched, window::player_rect(app), window::video_rect(app));
+        let mut last_tv = tv_first;
+        video::follow_tv(app, tv_first);
         let mut above = foreign_desktop_above(&first);
         // true once we have dealt with the Hidamari window that is present (not before our window shows)
         let mut hidamari = false;
@@ -370,7 +373,11 @@ mod linux {
             // Forget windows that left the list so the set doesn't grow forever.
             let live: HashSet<Window> = cards(&c, root, a.stacking, AtomEnum::WINDOW, 4096).into_iter().collect();
             watched.retain(|w| live.contains(w));
-            let (now, wins) = compute(&c, &a, root, &mut watched, window::player_rect(app));
+            let (now, tv, wins) = compute(&c, &a, root, &mut watched, window::player_rect(app), window::video_rect(app));
+            if tv != last_tv || refit {
+                last_tv = tv;
+                video::follow_tv(app, tv);
+            }
             publish_wallpaper(app, &wins);
             let now_above = foreign_desktop_above(&wins);
             let present = wins.iter().any(|w| w.hidamari);
@@ -453,7 +460,7 @@ mod linux {
             let root = c.setup().roots[screen].root;
             let a = super::atoms(&c).unwrap();
             let mut w = std::collections::HashSet::new();
-            println!("(desktop_visible, foreign_desktop_above) = {:?}", super::compute(&c, &a, root, &mut w, None));
+            println!("(desktop_visible, foreign_desktop_above) = {:?}", super::compute(&c, &a, root, &mut w, None, None));
         }
         use x11rb::connection::Connection;
     }

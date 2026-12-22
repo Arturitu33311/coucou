@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use super::{geometry_scales_to_logical, player_monitor_rect, primary_monitor_rect, zoom_for, Geometry, MonitorInfo};
+use super::{geometry_scales_to_logical, primary_monitor_rect, video_monitor_rect, Geometry, MonitorInfo};
 
 pub const LABEL: &str = "desktop-player";
 
@@ -53,18 +53,36 @@ fn monitors(app: &AppHandle) -> Vec<MonitorInfo> {
         .collect()
 }
 
-/// The geometry, in logical pixels, of the monitor the player goes on (see `player_monitor_rect`).
+/// The primary monitor\'s geometry, in logical pixels: the player\'s interface lives there.
 pub fn player_geometry(app: &AppHandle) -> Option<Geometry> {
-    player_monitor_rect(&monitors(app)).map(|m| geometry_scales_to_logical(&m))
+    primary_monitor_rect(&monitors(app)).map(|m| geometry_scales_to_logical(&m))
 }
 
-/// The player monitor's place in physical pixels (x, y, width, height), as X11 puts it: the part of the desktop whose
-/// windows decide whether the player shows.
-pub fn player_rect(app: &AppHandle) -> Option<(i32, i32, u32, u32)> {
-    player_monitor_rect(&monitors(app)).map(|m| (m.x, m.y, m.w, m.h))
+/// The monitor the song\'s video plays on, in logical pixels (see `video_monitor_rect`).
+pub fn video_geometry(app: &AppHandle) -> Option<Geometry> {
+    video_monitor_rect(&monitors(app)).map(|m| geometry_scales_to_logical(&m))
 }
 
-/// Shows the window on the player's monitor, over the wallpaper; it is made
+type Area = (i32, i32, u32, u32);
+
+/// The primary monitor\'s place in physical pixels (x, y, width, height), as X11 puts it: the windows on it decide
+/// whether the player\'s interface shows.
+pub fn player_rect(app: &AppHandle) -> Option<Area> {
+    primary_monitor_rect(&monitors(app)).map(|m| (m.x, m.y, m.w, m.h))
+}
+
+/// The video monitor\'s place in physical pixels: the windows on it decide whether the video shows.
+pub fn video_rect(app: &AppHandle) -> Option<Area> {
+    video_monitor_rect(&monitors(app)).map(|m| (m.x, m.y, m.w, m.h))
+}
+
+/// Whether the video plays on a monitor of its own (a TV) and not on the one with the player\'s interface.
+pub fn separate_video(app: &AppHandle) -> bool {
+    let all = monitors(app);
+    video_monitor_rect(&all) != primary_monitor_rect(&all)
+}
+
+/// Shows the window on the primary monitor, over the wallpaper; it is made
 /// (hidden) the first time. Where it cannot be made it stays off. Any thread.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // called by the watcher, Linux only
 pub fn show(app: &AppHandle) {
@@ -123,7 +141,7 @@ mod linux {
 
     use tauri::{AppHandle, LogicalPosition, LogicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-    use super::{announce, player_geometry, window, zoom_for, LABEL};
+    use super::{announce, player_geometry, window, LABEL};
     use crate::platform;
 
     /// Set once making the window failed or the display is not X11: never tried again.
@@ -218,7 +236,6 @@ mod linux {
         if let Some(geo) = player_geometry(app) {
             let _ = win.set_position(LogicalPosition::new(geo.x, geo.y));
             let _ = win.set_size(LogicalSize::new(geo.w, geo.h));
-            let _ = win.set_zoom(zoom_for(&geo));
         }
         if win.show().is_err() {
             announce(app, false);

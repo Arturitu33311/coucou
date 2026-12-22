@@ -369,7 +369,7 @@ export const Bridge = {
   /** The desktop player's background video for a song ("" stops it): `shown` once it shows, `lyrics` when that
    *  video carries the lyrics itself (a lyric video). */
   desktopVideo: (title: string, artists: string[], lengthS: number, positionS: number, playing: boolean) =>
-    call<{ shown: boolean; lyrics: boolean }>("desktop_video", { title, artists, lengthS, positionS, playing }),
+    call<{ shown: boolean; lyrics: boolean; separate: boolean }>("desktop_video", { title, artists, lengthS, positionS, playing }),
   /** The video's frame on screen becomes the desktop background; `reason` says why not ("no_video", "no_frame", "gsettings"). */
   /** The desktop player entered or left full screen (the Super key's wallpaper acts only there). */
   desktopHasWallpaper: () => call<boolean | null>("desktop_has_wallpaper").then((v) => v === true),
@@ -378,6 +378,8 @@ export const Bridge = {
   desktopVideoPause: (paused: boolean) => call<void>("desktop_video_pause", { paused }),
   /** The song is at `positionS`: the video catches up if it drifted. */
   desktopVideoSync: (positionS: number) => call<void>("desktop_video_sync", { positionS }),
+  /** The lyrics for a video on another monitor (a TV): they become its subtitles (empty: none). `t` in ms. */
+  desktopVideoLyrics: (lines: { t: number; text: string }[]) => call<void>("desktop_video_lyrics", { lines }),
 
   // ── Phone link (Coucou for Android) ───────────────────────────────────────
   phoneLinkStatus: () => call<PhoneLinkStatus>("phone_link_status"),

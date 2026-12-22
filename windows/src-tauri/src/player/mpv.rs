@@ -173,6 +173,23 @@ pub async fn video_pause(paused: bool) {
     }
 }
 
+/// Puts the lyrics file on the video as its subtitles, `delay_s` after their own times (the video\'s intro); None takes
+/// them off. Nothing when no video mpv runs.
+pub async fn video_subtitles(file: Option<&Path>, delay_s: f64) {
+    if let Ok(s) = UnixStream::connect(video_socket_path()).await {
+        let _ = send(s, &["sub-remove"], None).await;
+    }
+    let Some(file) = file else { return };
+    if let Ok(s) = UnixStream::connect(video_socket_path()).await {
+        let d = format!("{delay_s:.3}");
+        let _ = send(s, &["set_property", "sub-delay", &d], None).await;
+    }
+    if let Ok(s) = UnixStream::connect(video_socket_path()).await {
+        let p = file.to_string_lossy().to_string();
+        let _ = send(s, &["sub-add", &p, "select"], None).await;
+    }
+}
+
 /// Stops the video (no song, or none found): the mpv stays, idle.
 pub async fn video_stop() {
     super::awake::set(false);
@@ -295,6 +312,14 @@ fn launch_video_mpv(sock: &Path, wid: u64) -> io::Result<()> {
         .arg("--saturation=-100")
         .arg("--osc=no")
         .arg("--osd-level=0")
+        // the lyrics on a TV are the video\'s subtitles (desktop_video_lyrics): big, white, outlined, low on the picture
+        .arg("--sub-auto=no")
+        .arg("--sub-font-size=58")
+        .arg("--sub-bold=yes")
+        .arg("--sub-color=#FFFFFF")
+        .arg("--sub-border-color=#000000")
+        .arg("--sub-border-size=3.5")
+        .arg("--sub-pos=90")
         .arg("--input-default-bindings=no")
         .arg("--input-vo-keyboard=no")
         .arg("--input-cursor=no")

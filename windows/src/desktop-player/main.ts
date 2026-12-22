@@ -260,7 +260,7 @@ async function syncVideo(t: MusicTrack | null) {
   const playing = t.status === "Playing";
   const shown = await Bridge.desktopVideo(t.title, t.artists, t.lengthMs / 1000, musicPosition(t as MusicInfo) / 1000, playing);
   if (!videoGate.isCurrent(seq)) return;
-  setVideo(!!shown?.shown);
+  setVideo(!!shown?.shown, !!shown?.separate);
   pickedLyrics = !!shown?.shown && (!!shown.lyrics || drawnLyricsFor === key);
   setVideoLyrics(pickedLyrics, t.title);
   syncVideoPlay();
@@ -269,13 +269,13 @@ async function syncVideo(t: MusicTrack | null) {
 
 /** Lines the video up with where the song is now. */
 function syncVideoPosition() {
-  if (!track || !root.classList.contains("has-video")) return;
+  if (!track || !videoOn) return;
   void Bridge.desktopVideoSync(musicPosition(track as MusicInfo) / 1000);
 }
 
 /** The periodic line-up runs while a video shows, the song plays and the page is seen. */
 function syncVideoTimer() {
-  const want = root.classList.contains("has-video") && track?.status === "Playing" && !document.hidden;
+  const want = videoOn && track?.status === "Playing" && pageSeen();
   if (want && videoSyncTimer == null) {
     videoSyncTimer = window.setInterval(syncVideoPosition, VIDEO_SYNC_MS);
   } else if (!want && videoSyncTimer != null) {
@@ -298,16 +298,34 @@ function setVideoLyrics(on: boolean, title: string) {
   paintLyric();
 }
 
-function setVideo(on: boolean) {
-  root.classList.toggle("has-video", on);
-  document.documentElement.classList.toggle("has-video", on);
+/** A video plays somewhere (this drives the line-up with the song), and whether that is on another monitor (a TV):
+ *  then this page keeps its own background and the lyrics go to the video as subtitles, and the page being covered
+ *  or hidden on this screen does not pause the video. `has-video` (the layout) is only for a video behind this page. */
+let videoOn = false;
+let videoSeparate = false;
+const pageSeen = () => videoSeparate || !document.hidden;
+
+function setVideo(on: boolean, separate = videoSeparate) {
+  videoOn = on;
+  videoSeparate = on && separate;
+  const behind = on && !separate;
+  root.classList.toggle("has-video", behind);
+  document.documentElement.classList.toggle("has-video", behind);
+  sendTvLyrics();
+}
+
+/** The song's lyrics become the TV video's subtitles (none when the video draws the words itself). */
+function sendTvLyrics() {
+  if (!videoOn || !videoSeparate) return;
+  const lines = pickedLyrics || !lyrics ? [] : lyrics.map((l) => ({ t: l.t, text: l.text }));
+  void Bridge.desktopVideoLyrics(lines);
 }
 
 /** The video plays while the song plays and the page is seen; a seek or a resume lines it up again. */
 function syncVideoPlay() {
   syncVideoTimer();
-  if (!root.classList.contains("has-video")) return;
-  const paused = !(track?.status === "Playing" && !document.hidden);
+  if (!videoOn) return;
+  const paused = !(track?.status === "Playing" && pageSeen());
   const at = track ? musicPosition(track as MusicInfo) : 0;
   // a seek moves the song away from its own clock: the video follows at once
   const now = Date.now();
@@ -397,6 +415,7 @@ async function loadLyrics(key: string) {
     const lines = await Bridge.musicLyrics(t.title, t.artists.join(", "), t.album, t.lengthMs);
     if (trackKey !== key) return;
     lyrics = lines && lines.length > 0 ? lines : null;
+    sendTvLyrics();
   } catch {
     // "fetch online" is off, or lrclib could not be reached: no line
     if (trackKey !== key) return;
@@ -693,7 +712,7 @@ async function main() {
 
   // the video stream stopped on its own: the page's scene again, never a black window
   void onEvent("desktop-video-gone", () => {
-    setVideo(false);
+    setVideo(false, false);
     setVideoLyrics(false, "");
     syncVideoTimer();
   });
@@ -701,14 +720,15 @@ async function main() {
   void onEvent("desktop-video-lyrics", () => {
     if (!track) return;
     drawnLyricsFor = videoKey;
-    if (!root.classList.contains("has-video")) return;
+    if (!videoOn) return;
     pickedLyrics = true;
     setVideoLyrics(true, track.title);
+    sendTvLyrics();
   });
   // the dropped stream was resolved again and plays where the song is
   void onEvent("desktop-video-back", () => {
     if (!track) return;
-    setVideo(true);
+    setVideo(true, videoSeparate);
     setVideoLyrics(pickedLyrics, track.title);
     videoPaused = null;
     syncVideoPlay();
