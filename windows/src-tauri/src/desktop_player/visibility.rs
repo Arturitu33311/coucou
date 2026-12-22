@@ -324,6 +324,24 @@ mod linux {
         (desktop_visible_on(&wins, current, area), wins)
     }
 
+    /// Hidamari draws its wallpaper on every monitor, the TV too, over the player\'s own background. The window it
+    /// has on the player\'s monitor is unmapped (once per window): the laptop screen keeps its wallpaper.
+    fn park_hidamari(app: &tauri::AppHandle, c: &RustConnection, wins: &[Win], parked: &mut HashSet<Window>) {
+        let live: HashSet<Window> = wins.iter().map(|w| w.id).collect();
+        parked.retain(|id| live.contains(id));
+        if !window::on_other_monitor(app) {
+            return;
+        }
+        let area = window::player_rect(app);
+        for w in wins.iter().filter(|w| w.hidamari && w.rect.is_some() && on_area(w.rect, area)) {
+            if parked.insert(w.id) {
+                let _ = c.unmap_window(w.id);
+                let _ = c.flush();
+                crate::log::line("desktop player: Hidamari\'s window on the player monitor hidden");
+            }
+        }
+    }
+
     pub fn run(app: &tauri::AppHandle) -> R<()> {
         let (c, screen) = x11rb::connect(None)?;
         let root = c.setup().roots[screen].root;
@@ -333,6 +351,8 @@ mod linux {
 
         let mut watched = HashSet::new();
         let (mut last, first) = compute(&c, &a, root, &mut watched, window::player_rect(app));
+        let mut parked: HashSet<Window> = HashSet::new();
+        park_hidamari(app, &c, &first, &mut parked);
         let mut above = foreign_desktop_above(&first);
         // true once we have dealt with the Hidamari window that is present (not before our window shows)
         let mut hidamari = false;
@@ -377,6 +397,7 @@ mod linux {
             let live: HashSet<Window> = cards(&c, root, a.stacking, AtomEnum::WINDOW, 4096).into_iter().collect();
             watched.retain(|w| live.contains(w));
             let (now, wins) = compute(&c, &a, root, &mut watched, window::player_rect(app));
+            park_hidamari(app, &c, &wins, &mut parked);
             publish_wallpaper(app, &wins);
             let now_above = foreign_desktop_above(&wins);
             let present = wins.iter().any(|w| w.hidamari);
