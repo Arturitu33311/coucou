@@ -51,7 +51,7 @@ OFFICIAL_EDITS = ["radio edit", "official version", "version oficial"]
 OFFICIAL = "MUSIC_VIDEO_TYPE_OMV"
 # Audio-only stills, covers and visualizers: also last resort.
 WEAK_WORDS = ["audio", "cover", "visualizer", "visualiser"]
-PICKS_VERSION = "v6|"  # cache key prefix: a change of the scoring drops what older versions remembered
+PICKS_VERSION = "v7|"  # cache key prefix: a change of the scoring drops what older versions remembered
 SAME_LENGTH_S = 5      # this close to the song's length: same timeline, offset 0
 MAX_INTRO_S = 120      # a longer official video is lined up by its audio, up to this much extra
 MIN_CORR = 0.40        # the alignment's band correlation must reach this (true pairs 0.59-0.99, other songs <= 0.25)
@@ -660,23 +660,28 @@ class Resolver:
         if early:
             return early, "ok"
         found, reason, cands = None, "sin_resultados", []
-        # the title as it is, then a clean query (no "(Official Video)" or other suffix) with a wider tolerance, then
-        # the words the other way round: YouTube Music does not always bring the official video the first time
+        # the title as it is, then a clean query (no "(Official Video)" or other suffix), then the words the other
+        # way round: YouTube Music does not always bring the official video the first time, and a song can have
+        # several official uploads (the clip, a lyric cut), each query showing only some. All results are pooled
+        # and scored together, so the most watched official video wins whichever query brought it.
         first = artists[0] if artists else ""
-        for query, loose in ((" ".join([first, title]), False), (clean_query(title, artists), True),
-                             (" ".join([title, first]), True)):
+        pool = {}
+        for query in (" ".join([first, title]), clean_query(title, artists), " ".join([title, first])):
             results = self.search(query)
             if results:
                 reason = "sin_candidatos"
-            got = candidates(results, title, artists, length, loose)
-            official = bool(got) and got[0][1].get("videoType") == OFFICIAL
-            # an upload found on the first pass is kept only if the second brings no official video
-            if got and (official or not cands):
-                cands = got
-            if official:
-                break
-            print(json.dumps({"log": f"pick {title}: {len(results)} results, none fits ({'loose' if loose else 'strict'})"}),
-                  file=sys.stderr, flush=True)
+            for r in results:
+                if r.get("videoId"):
+                    pool.setdefault(r["videoId"], r)
+        results = list(pool.values())
+        cands = candidates(results, title, artists, length, False)
+        if not any(r.get("videoType") == OFFICIAL for _, r in cands):
+            # an upload found on the strict pass is kept only if the wider one brings no official video
+            wide = candidates(results, title, artists, length, True)
+            if wide and (any(r.get("videoType") == OFFICIAL for _, r in wide) or not cands):
+                cands = wide
+        if not cands:
+            print(json.dumps({"log": f"pick {title}: {len(results)} results, none fits"}), file=sys.stderr, flush=True)
         if not cands:
             return None, reason
         remember = True  # a stand-in after a failed download is not remembered (below)
