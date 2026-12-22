@@ -8,7 +8,11 @@ import java.net.URL
 
 data class ClaseAhora(val materia: String, val fin: String?, val salon: String?)
 
-data class SesionInfo(val id: String, val materia: String, val creada: String, val estado: String, val error: String?)
+data class SesionInfo(
+    val id: String, val materia: String, val creada: String, val estado: String, val error: String?,
+    /** When the class began and ended (epoch ms) and the photos the server already has; null/empty if it does not know. */
+    val inicioMs: Long? = null, val finMs: Long? = null, val fotos: Set<String> = emptySet(),
+)
 
 /** HTTP client of the notes server (Tailscale). Blocking: call it from a background thread. */
 class NotasApi(private val base: String = BASE, private val esperaMs: Int = 8000) : NotasUploader {
@@ -52,6 +56,9 @@ class NotasApi(private val base: String = BASE, private val esperaMs: Int = 8000
     override fun terminar(sid: String): Int =
         post("$base/api/sesiones/$sid/terminar", ByteArray(0), "application/json").first
 
+    override fun subirFoto(sid: String, id: String, t: Int, file: File): Int =
+        post("$base/api/sesiones/$sid/foto?id=$id&t=$t", file.readBytes(), "image/jpeg").first
+
     private fun getText(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
@@ -94,6 +101,9 @@ class NotasApi(private val base: String = BASE, private val esperaMs: Int = 8000
                 SesionInfo(
                     o.optString("id"), o.optString("materia"), o.optString("creada"), o.optString("estado"),
                     if (o.isNull("error")) null else o.optString("error").ifBlank { null },
+                    inicioMs = o.optLong("inicio_ms", 0).takeIf { it > 0 },
+                    finMs = o.optLong("fin_ms", 0).takeIf { it > 0 },
+                    fotos = o.optJSONArray("fotos")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() }.orEmpty(),
                 )
             }
         }

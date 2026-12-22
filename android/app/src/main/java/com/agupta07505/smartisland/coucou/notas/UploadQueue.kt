@@ -13,6 +13,9 @@ interface NotasUploader {
     fun subirChunk(sid: String, i: Int, pista: Int, file: File): Int
     fun marcar(sid: String, t: Int): Int
     fun terminar(sid: String): Int
+
+    /** POST a reduced JPEG of a photo taken [t] seconds into the class; [id] makes a resend harmless. */
+    fun subirFoto(sid: String, id: String, t: Int, file: File): Int
 }
 
 /**
@@ -35,7 +38,7 @@ class UploadQueue(
 
     /** Everything still to send: segments, bookmarks, pending /terminar calls and sessions not created yet. */
     fun pendingCount(): Int = sessionDirs().sumOf { d ->
-        val n = d.listFiles().orEmpty().count { it.name.endsWith(".m4a") || it.name.endsWith(".mark") || it.name == TERMINAR }
+        val n = d.listFiles().orEmpty().count { it.name.endsWith(".m4a") || it.name.endsWith(".mark") || it.name.endsWith(".foto") || it.name == TERMINAR }
         if (n == 0 && sidOf(d) == null) 1 else n
     }
 
@@ -113,16 +116,32 @@ class UploadQueue(
             // a bookmark is never worth holding the class back
             if (code == 200 || rechazo(code)) { m.delete(); onProgress() } else todo = false
         }
+        // Photos are worth keeping but not worth holding the class back: the server accepts them after it was closed.
+        for (p in files.filter { it.name.endsWith(".foto") }.sortedBy { it.name }) {
+            val parsed = FotosSesion.parse(p.name)
+            if (parsed == null) { p.delete(); continue }
+            val code = withRetry { uploader.subirFoto(sid, parsed.first, parsed.second, p) }
+            if (code == 200 || rechazo(code)) { p.delete(); onProgress() } else todo = false
+        }
         // .activa: the recorder is still writing here, do not close the session under it
         if (!estabaCerrada) {
             if (cerrada(dir)) todo = false
         } else {
             val code = withRetry { uploader.terminar(sid) }
             if (code != 200 && !rechazo(code)) return false
-            if (dir.listFiles().orEmpty().any { it.name.endsWith(RECHAZADO) }) File(dir, TERMINAR).delete()
-            else dir.deleteRecursively()
+            val sinEnviar = dir.listFiles().orEmpty()
+            when {
+                sinEnviar.any { it.name.endsWith(RECHAZADO) } -> File(dir, TERMINAR).delete()
+                // closed on the server, but a photo is still waiting for the network: keep the folder, do not close twice
+                sinEnviar.any { it.name.endsWith(".foto") } -> { File(dir, TERMINADO).writeText("1"); File(dir, TERMINAR).delete() }
+                else -> dir.deleteRecursively()
+            }
             onProgress()
         }
+        // a class already closed whose last photos just went up has nothing left to wait for
+        if (todo && dir.exists() && File(dir, TERMINADO).exists() &&
+            dir.listFiles().orEmpty().none { it.name.endsWith(".foto") || it.name.endsWith(RECHAZADO) }
+        ) dir.deleteRecursively()
         return todo
     }
 
@@ -153,6 +172,7 @@ class UploadQueue(
         const val TERMINAR = ".terminar"
         const val PEND = "pend-"
         const val ACTIVA = ".activa"
+        const val TERMINADO = ".terminado"
         const val SID = "sid.txt"
         const val RECHAZADO = ".rechazado"
         fun chunkName(i: Int, pista: Int) = "%06d-%d.m4a".format(i, pista)

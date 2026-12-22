@@ -25,6 +25,15 @@ class NotasExtrasTest {
         assertEquals(NotasArranque.SIN_MATERIA, NotasArranque.materiaInicial(null, null, emptyList()))
     }
 
+    @Test fun readsWhenAClassBeganAndEndedAndWhichPhotosTheServerHas() {
+        val r = NotasApi.leerSesiones(
+            """[{"id":"a","materia":"X","creada":"c","estado":"lista","error":null,"inicio_ms":1000,"fin_ms":5000,"fotos":["11","7"]},
+            {"id":"b","materia":"X","creada":"c","estado":"grabando","error":null}]""",
+        )
+        assertEquals(1000L, r[0].inicioMs); assertEquals(5000L, r[0].finMs); assertEquals(setOf("11", "7"), r[0].fotos)
+        assertEquals(null, r[1].finMs); assertEquals(emptySet<String>(), r[1].fotos)
+    }
+
     @Test fun readsTheSessionList() {
         val r = NotasApi.leerSesiones(
             """[{"id":"a","materia":"FISICA I","creada":"2026-12-03 10:37","estado":"lista","error":null},

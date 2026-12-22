@@ -35,6 +35,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.agupta07505.smartisland.coucou.notas.FotosPasadas
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.agupta07505.smartisland.R
 import com.agupta07505.smartisland.coucou.notas.ClaseAhora
+import com.agupta07505.smartisland.coucou.notas.FotosGaleria
 import com.agupta07505.smartisland.coucou.notas.NotasApi
 import com.agupta07505.smartisland.coucou.notas.NotasBus
 import com.agupta07505.smartisland.coucou.notas.NotasCola
@@ -64,6 +68,15 @@ fun NotasSection() {
     var offline by remember { mutableStateOf(false) }
     var segundoMic by remember { mutableStateOf(false) }
     var permisoNegado by remember { mutableStateOf(false) }
+    // the switch only reads "on" while the permission is really there (it can be taken away in the phone's settings)
+    var fotos by remember { mutableStateOf(FotosGaleria.activadas(context) && FotosGaleria.permitido(context)) }
+    var fotosSinPermiso by remember { mutableStateOf(false) }
+    var buscando by remember { mutableStateOf(false) }
+    var buscadas by remember { mutableStateOf<Int?>(null) }   // photos queued by the last search; -1 = it failed
+    val scope = rememberCoroutineScope()
+    val permisoFotos = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        fotos = ok; fotosSinPermiso = !ok; FotosGaleria.activar(context, ok)
+    }
     var ahora by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
     var sesiones by remember { mutableStateOf<List<SesionInfo>>(emptyList()) }
 
@@ -183,6 +196,53 @@ fun NotasSection() {
                         )
                     }
                     Switch(checked = segundoMic, enabled = !estado.grabando, onCheckedChange = { segundoMic = it })
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.notas_photos), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            stringResource(if (fotosSinPermiso) R.string.notas_photos_denied else R.string.notas_photos_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (fotosSinPermiso) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = fotos, onCheckedChange = { on ->
+                        buscadas = null
+                        if (!on) { fotos = false; FotosGaleria.activar(context, false); fotosSinPermiso = false }
+                        else if (FotosGaleria.permitido(context)) { fotos = true; FotosGaleria.activar(context, true) }
+                        else permisoFotos.launch(FotosGaleria.permiso())
+                    })
+                }
+                if (fotos && !estado.grabando) {
+                    OutlinedButton(
+                        onClick = {
+                            buscando = true; buscadas = null
+                            scope.launch {
+                                buscadas = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val q = NotasCola.get(context)
+                                        val n = FotosPasadas.buscar(NotasApi().sesiones(), FotosGaleria(context), q, System.currentTimeMillis())
+                                        NotasBus.update { it.copy(pendientes = q.pendingCount()) }
+                                        q.drain { NotasBus.update { it.copy(pendientes = q.pendingCount()) } }
+                                        NotasBus.update { it.copy(pendientes = q.pendingCount()) }
+                                        n
+                                    }.getOrDefault(-1)
+                                }
+                                buscando = false
+                            }
+                        },
+                        enabled = !buscando,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(if (buscando) R.string.notas_photos_searching else R.string.notas_photos_past)) }
+                    buscadas?.let { n ->
+                        Text(
+                            if (n < 0) stringResource(R.string.notas_photos_past_failed)
+                            else if (n == 0) stringResource(R.string.notas_photos_past_none)
+                            else stringResource(R.string.notas_photos_past_found, n),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (n < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
