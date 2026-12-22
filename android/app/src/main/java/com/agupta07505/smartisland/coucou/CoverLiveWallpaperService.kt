@@ -199,6 +199,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
 
         override fun onVisibilityChanged(v: Boolean) {
             visible = v
+            if (v) refreshHomeBg()
             startLoop()
         }
 
@@ -419,6 +420,17 @@ open class CoverLiveWallpaperService : WallpaperService() {
 
         /** Dark base, two slow lights that follow the music's colours and the hour, motes, and a little depth from tilt and page. */
         private fun drawHome(c: Canvas, t: Float) {
+            if (homeBg == null && !homeBgTried) refreshHomeBg()
+            homeBg?.let { b ->
+                // a dark character picture under the lights, drifting very slowly (still frame, so it costs almost nothing)
+                val k = maxOf(w.toFloat() / b.width, h.toFloat() / b.height) * (1.06f + 0.04f * sin(t / 18f))
+                c.save()
+                c.translate(w / 2f + 18f * sin(t / 23f), h / 2f + 22f * cos(t / 19f))
+                c.scale(k, k)
+                c.drawBitmap(b, -b.width / 2f, -b.height / 2f, bmp)
+                c.restore()
+                c.drawColor(Color.argb(105, 0, 0, 0))   // quieter, so the clock, the cover and the icons read
+            }
             val minute = System.currentTimeMillis() / 60_000L
             val mode = (minute shl 1) + (if (CoverBus.current().playing) 1 else 0)   // minute passed, or music started/stopped
             if (mode != hourKey) { hourKey = mode; rebuildLights() }
@@ -428,7 +440,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
             val beat = if (playing && !saver) 1f + 0.06f * sin(t * 1.6f) else 1f     // the lights breathe a little with music
             val px = if (saver) 0f else tiltX * w * 0.045f + (0.5f - pageX) * w * 0.12f
             val py = if (saver) 0f else tiltY * w * 0.035f
-            blob1.alpha = 215; blob2.alpha = 195
+            blob1.alpha = if (homeBg != null) 70 else 215; blob2.alpha = if (homeBg != null) 60 else 195
             c.save()
             c.translate(w * (0.30f + 0.22f * sin(t / 9f)) + px, h * (0.26f + 0.12f * cos(t / 11f)) + py)
             c.scale(beat, beat)
@@ -466,6 +478,30 @@ open class CoverLiveWallpaperService : WallpaperService() {
             drawInfoRow(c, px)
             drawHomeCover(c, t, dt, px, py, ey + (fb?.height ?: 0) * 0.72f)
             drawNowPlaying(c, t, dt, px)
+        }
+
+        private var homeBg: Bitmap? = null
+        private var homeBgAt = 0L
+        private var homeBgId: String? = null
+        private var homeBgTried = false
+
+        /** Home only: a dark picture from `files/fondos/home` (the same set as the lock screen), a new one every 10 minutes. */
+        private fun refreshHomeBg() {
+            if (!homeMode) return
+            val now = System.currentTimeMillis()
+            if (homeBg != null && now - homeBgAt < 600_000L) return
+            homeBgTried = true
+            val dir = java.io.File(filesDir, "fondos/home")
+            val ids = dir.listFiles { f -> f.extension == "jpg" }?.map { it.nameWithoutExtension }.orEmpty().filter { it != homeBgId }.shuffled()
+            for (id in ids.take(8)) {
+                val b = android.graphics.BitmapFactory.decodeFile(java.io.File(dir, "$id.jpg").path) ?: continue
+                val small = Bitmap.createScaledBitmap(b, 16, 28, true)
+                var sum = 0f
+                for (y in 0 until 28) for (x in 0 until 16) { val p = small.getPixel(x, y); sum += (0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)) / 255f }
+                if (sum / (16 * 28) > 0.26f) { b.recycle(); continue }   // too bright for icons: skip it
+                homeBg = b; homeBgId = id; homeBgAt = now
+                return
+            }
         }
 
         private var homeCoverMix = 0f
@@ -576,7 +612,9 @@ open class CoverLiveWallpaperService : WallpaperService() {
             clip.reset(); clip.addRoundRect(rectA, r, r, Path.Direction.CW)
             c.save(); c.clipPath(clip)
             srcA.set(0, 0, sq.width, sq.height)
+            if (Mono.on) bmp.colorFilter = Mono.grayFilter
             c.drawBitmap(sq, srcA, rectA, bmp)
+            bmp.colorFilter = null
             c.restore()
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2f
@@ -1185,6 +1223,7 @@ open class CoverLiveWallpaperService : WallpaperService() {
  */
 object Mono {
     @Volatile var on = true
+    val grayFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) })
     fun g(c: Int): Int {
         if (!on) return c
         val y = (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)).toInt().coerceIn(0, 255)
