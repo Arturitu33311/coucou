@@ -206,7 +206,14 @@ pub fn desktop_is_visible() -> bool {
 pub fn start(app: tauri::AppHandle) {
     #[cfg(target_os = "linux")]
     {
-        let wayland = std::env::var("XDG_SESSION_TYPE").map(|v| v.eq_ignore_ascii_case("wayland")).unwrap_or(false);
+        let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+        let wayland = session.eq_ignore_ascii_case("wayland");
+        // Plasma on Wayland: a KWin script reports whether the desktop is in view.
+        if super::kwin::applies(&session, &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()) {
+            let geo = super::window::player_geometry(&app).map(|g| (g.x as i32, g.y as i32, g.w as u32, g.h as u32));
+            super::kwin::start(geo, move |v| linux::publish(&app, v));
+            return;
+        }
         if wayland || std::env::var_os("DISPLAY").is_none() {
             return;
         }
@@ -442,7 +449,7 @@ mod linux {
     }
 
     /// Records the answer and shows or hides the window to match (a show raises it too).
-    fn publish(app: &tauri::AppHandle, v: bool) {
+    pub(super) fn publish(app: &tauri::AppHandle, v: bool) {
         VISIBLE.store(v, Ordering::Relaxed);
         if v {
             window::show(app);

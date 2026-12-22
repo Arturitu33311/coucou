@@ -1,5 +1,7 @@
 use serde::Serialize;
 
+#[cfg(target_os = "linux")]
+pub mod kwin;
 pub mod video;
 pub mod visibility;
 pub mod wallpaper;
@@ -68,8 +70,14 @@ pub fn geometry_scales_to_logical(m: &MonitorInfo) -> Geometry {
 /// Wayland session (where GTK may still run through XWayland, as on GNOME —
 /// the same Wayland test as `platform::global_shortcuts_blocked`).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn desktop_player_allowed(session_type: &str, wayland_display: &str, gdk_is_x11: bool) -> bool {
+pub fn desktop_player_allowed(session_type: &str, wayland_display: &str, gdk_is_x11: bool, desktop: &str) -> bool {
     let wayland = !wayland_display.is_empty() || session_type.eq_ignore_ascii_case("wayland");
+    // Plasma on Wayland: a KWin script does what X11 hints do elsewhere (desktop_player/kwin.rs).
+    #[cfg(target_os = "linux")]
+    if wayland && kwin::applies("wayland", desktop) {
+        return true;
+    }
+    let _ = desktop;
     gdk_is_x11 && !wayland
 }
 
@@ -134,6 +142,14 @@ mod tests {
         assert_eq!(primary_monitor_rect(&[]), None);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn plasma_on_wayland_is_allowed_through_its_kwin_script() {
+        assert!(desktop_player_allowed("wayland", "wayland-0", false, "KDE"));
+        assert!(desktop_player_allowed("wayland", "wayland-0", true, "KDE"));
+        assert!(!desktop_player_allowed("wayland", "wayland-0", false, "COSMIC"));
+    }
+
     #[test]
     fn geometry_scales_to_logical() {
         let g = super::geometry_scales_to_logical(&mon(2560, 0, 2560, 1600, 2.0, true));
@@ -148,14 +164,14 @@ mod tests {
 
     #[test]
     fn desktop_player_allowed_only_in_an_x11_session() {
-        assert!(desktop_player_allowed("x11", "", true));
-        assert!(desktop_player_allowed("", "", true));
+        assert!(desktop_player_allowed("x11", "", true, "GNOME"));
+        assert!(desktop_player_allowed("", "", true, ""));
         // GNOME Wayland with GDK_BACKEND=x11: GDK is X11, the session is not.
-        assert!(!desktop_player_allowed("wayland", "wayland-0", true));
-        assert!(!desktop_player_allowed("Wayland", "", true));
-        assert!(!desktop_player_allowed("x11", "wayland-0", true));
-        assert!(!desktop_player_allowed("wayland", "wayland-0", false));
-        assert!(!desktop_player_allowed("x11", "", false));
+        assert!(!desktop_player_allowed("wayland", "wayland-0", true, "GNOME"));
+        assert!(!desktop_player_allowed("Wayland", "", true, "GNOME"));
+        assert!(!desktop_player_allowed("x11", "wayland-0", true, "GNOME"));
+        assert!(!desktop_player_allowed("wayland", "wayland-0", false, "GNOME"));
+        assert!(!desktop_player_allowed("x11", "", false, "GNOME"));
     }
 
     #[test]

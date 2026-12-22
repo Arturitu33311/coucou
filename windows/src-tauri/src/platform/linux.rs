@@ -1460,12 +1460,22 @@ pub fn desktop_player_supported() -> bool {
         &std::env::var("XDG_SESSION_TYPE").unwrap_or_default(),
         &std::env::var("WAYLAND_DISPLAY").unwrap_or_default(),
         gdk_is_x11,
+        &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
     )
 }
 
 /// Sets the desktop player's window up before it is ever shown. Main thread.
 pub fn prepare_desktop_player(win: &WebviewWindow) -> bool {
     let Ok(gw) = win.gtk_window() else { return false };
+    // Plasma on Wayland: no window type to set; a KWin script keeps it below (desktop_player/kwin.rs).
+    use gtk::glib::prelude::ObjectExt;
+    let gdk_is_x11 = gtk::gdk::Display::default().map(|d| d.type_().name().contains("X11")).unwrap_or(false);
+    if !gdk_is_x11 {
+        gw.set_skip_taskbar_hint(true);
+        gw.set_skip_pager_hint(true);
+        gw.set_accept_focus(false);
+        return true;
+    }
     gw.set_type_hint(gtk::gdk::WindowTypeHint::Desktop);
     gw.set_skip_taskbar_hint(true);
     gw.set_skip_pager_hint(true);

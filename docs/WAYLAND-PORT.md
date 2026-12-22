@@ -12,7 +12,7 @@
 | «Abrir terminal» de una sesión | `platform/linux_focus.rs`: en KDE Wayland un script de KWin cargado por D-Bus. |
 
 ## Solo X11 hoy (lo que se rompe)
-1. **Reproductor de escritorio entero** (`desktop_player/*`): `platform::desktop_player_supported()` es falso en Wayland → «not an X11 session, off». Incluye:
+1. **Reproductor de escritorio** (`desktop_player/*`): apagado en Wayland salvo Plasma (ver cambios). Incluye:
    - ventana del reproductor con tipo *desktop* bajo las demás ventanas (`prepare_desktop_player`);
    - **escritorio a la vista** (`visibility.rs`): EWMH (`_NET_CLIENT_LIST_STACKING`, `_NET_CURRENT_DESKTOP`); arranca solo si `XDG_SESSION_TYPE != wayland`;
    - **video de fondo** (`video.rs`): segundo mpv en una ventana *desktop* bajo el reproductor, con el compositor mezclando la página (transparente) encima;
@@ -22,9 +22,16 @@
 4. Utilidades de ventana: `xdotool` (`platform/linux.rs`, `spotify_device.rs`, `visibility.rs`), `wmctrl` (`island_cmd.rs`), `xprop`, 32 usos de `_NET_WM`. Degradan en silencio (sin esa herramienta no recuerdan/restauran el foco); solo ven ventanas X11/XWayland.
 
 ## Cambios de esta rama (`feat/wayland-port`)
-- `wallpaper.rs`: **fondo de escritorio por escritorio**: GNOME → `gsettings` (como antes), KDE → `plasma-apply-wallpaperimage <ruta>`, otro → `unsupported` (antes intentaba `gsettings` en cualquier sitio). `watch_super` no arranca en sesión Wayland (loguea y deja el botón). Pruebas unitarias nuevas.
-- `rotacion.py`: en sesión Wayland el servicio sale con un mensaje claro en vez de fallar a medias; `COUCOU_FONDOS_X11=1` lo prueba por XWayland. Prueba nueva.
+- `wallpaper.rs`: **fondo de escritorio por escritorio**: GNOME → `gsettings`, KDE → `plasma-apply-wallpaperimage <ruta>`, otro → `unsupported`. `watch_super` no arranca en Wayland: **la tecla Super se sustituye por un atajo del escritorio que ejecute `coucou --wallpaper-frame`** (esa orden ya existía); Ajustes de KDE → Atajos → Añadir comando.
+- `desktop_player/kwin.rs` (nuevo): **reproductor de escritorio en Plasma Wayland**. Un script de KWin cargado por D-Bus (patrón de `linux_focus.rs`) mantiene la ventana «Coucou desktop» debajo de todo, sin barra/selector, en todos los escritorios y en el monitor del reproductor; y avisa por D-Bus (`Visible(bool)`) cuando el escritorio queda a la vista. `visibility.rs::start` lo usa en vez de EWMH; `desktop_player_allowed` y `prepare_desktop_player` (linux.rs) ya no exigen X11 cuando es Plasma Wayland. Pruebas unitarias de la generación del script (no se puede ejecutar KWin en el servidor).
+- `rotacion.py`: en sesión Wayland sale con un mensaje claro; `COUCOU_FONDOS_X11=1` lo prueba por XWayland.
 - `bridge.ts`: documenta las razones nuevas (`plasma`, `unsupported`).
+
+## Sigue sin portar (y por qué)
+- **Video de fondo** (`video.rs`): mpv se incrusta con `--wid` en una ventana GTK X11; en Wayland no hay id y el reproductor cae a la escena de la página («no window for the video»). Portarlo: mpv con ventana propia (`--wayland-app-id=coucou-video --no-border`) y el mismo script de KWin con `keepBelow` y la geometría del monitor; el orden vídeo-bajo-página no está garantizado.
+- **Fondos rotativos** (`rotacion.py`): Xlib/xdotool/xprop. Portar = reemplazar «qué ventanas hay» por el script de KWin y la ventana del fondo por mpv/linux-wallpaperengine con app-id + `keepBelow`.
+- **COSMIC/wlroots**: el reproductor necesita layer-shell (capa Background) y `ext-foreign-toplevel-list`; sin código.
+- **GNOME Wayland**: sin layer-shell ni API de ventanas; se sigue forzando XWayland.
 
 ## Diseño propuesto para el reproductor de escritorio en Wayland
 **Primero comprobar el compositor** (en la PC nueva, antes de escribir código): `wayland-info | grep -E "layer_shell|foreign_toplevel|ext_"`. Las fuentes se contradicen sobre si KWin acepta `wlr-layer-shell` para fondos de otras apps; COSMIC y wlroots sí.

@@ -242,7 +242,7 @@ pub fn watch_super() {
             // Wayland: no client sees keys that go to another window, XWayland included, so XInput would listen
             // to nothing. The capture stays one button (`desktop_wallpaper_from_frame`) there.
             if std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland")) {
-                crate::log::line("desktop wallpaper: Wayland session, the Super key is not watched (use the button)");
+                crate::log::line("desktop wallpaper: Wayland session, the Super key is not watched (use the button, or bind a desktop shortcut to `coucou --wallpaper-frame`)");
                 return;
             }
             let Ok((conn, screen)) = x11rb::connect(None) else { return };
