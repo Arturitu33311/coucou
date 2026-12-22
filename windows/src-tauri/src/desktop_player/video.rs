@@ -513,6 +513,13 @@ mod imp {
     /// The video window's X id, making the window (hidden, desktop level, the player monitor's size)
     /// on the main thread the first time.
     fn window_xid(app: &AppHandle) -> Option<u64> {
+        // Plasma on Wayland: no GTK window to draw into (0 = mpv opens its own, kept below by the KWin script).
+        if crate::desktop_player::kwin::applies(
+            &std::env::var("XDG_SESSION_TYPE").unwrap_or_default(),
+            &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+        ) {
+            return Some(0);
+        }
         let geo = crate::desktop_player::window::video_geometry(app)?;
         let (tx, rx) = std::sync::mpsc::channel();
         let app2 = app.clone();

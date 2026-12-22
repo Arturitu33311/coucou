@@ -8,12 +8,27 @@ import rotacion as r
 
 
 class Sesion(unittest.TestCase):
-    def test_en_wayland_el_servicio_no_arranca_salvo_que_se_pida(self):
-        self.assertTrue(r.sin_x11_nativo({"XDG_SESSION_TYPE": "wayland"}))
-        self.assertTrue(r.sin_x11_nativo({"XDG_SESSION_TYPE": "Wayland"}))
-        self.assertFalse(r.sin_x11_nativo({"XDG_SESSION_TYPE": "wayland", "COUCOU_FONDOS_X11": "1"}))
-        self.assertFalse(r.sin_x11_nativo({"XDG_SESSION_TYPE": "x11"}))
-        self.assertFalse(r.sin_x11_nativo({}))
+    def test_wayland_salvo_que_se_fuerce_x11(self):
+        self.assertTrue(r.en_wayland({"XDG_SESSION_TYPE": "wayland"}))
+        self.assertTrue(r.en_wayland({"XDG_SESSION_TYPE": "Wayland"}))
+        self.assertFalse(r.en_wayland({"XDG_SESSION_TYPE": "wayland", "COUCOU_FONDOS_X11": "1"}))
+        self.assertFalse(r.en_wayland({"XDG_SESSION_TYPE": "x11"}))
+        self.assertFalse(r.en_wayland({}))
+
+    def test_el_script_de_kwin_solo_lleva_numeros(self):
+        t = r.script_kwin(4242, -1920, 0, 1920, 1080)
+        self.assertIn("var PID = 4242, GEO = {x: -1920, y: 0, width: 1920, height: 1080};", t)
+        for nombre in ("keepBelow", "noBorder", "skipTaskbar", "windowList", "clientList", "windowAdded", "clientAdded"):
+            self.assertIn(nombre, t)
+        self.assertEqual(r.script_kwin("7", "1", "2", "3", "4").count("7"), 1)
+        with self.assertRaises(ValueError):
+            r.script_kwin("1; evil()", 0, 0, 1, 1)
+
+    def test_sin_wayland_nada_cambia_y_con_wayland_no_hay_rectangulos(self):
+        with unittest.mock.patch.object(r, "en_wayland", return_value=True):
+            self.assertEqual(r.rects_visibles(set()), [])
+            r.vigilar_orden(unittest.mock.Mock(ventana=None))  # no toca xdotool
+            r.destapar_reproductor()
 
 
 class Decide(unittest.TestCase):

@@ -211,7 +211,8 @@ pub fn start(app: tauri::AppHandle) {
         // Plasma on Wayland: a KWin script reports whether the desktop is in view.
         if super::kwin::applies(&session, &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()) {
             let geo = super::window::player_geometry(&app).map(|g| (g.x as i32, g.y as i32, g.w as u32, g.h as u32));
-            super::kwin::start(geo, move |v| linux::publish(&app, v));
+            let vgeo = super::window::video_geometry(&app).map(|g| (g.x as i32, g.y as i32, g.w as u32, g.h as u32));
+            super::kwin::start(geo, vgeo, move |v| linux::publish(&app, v));
             return;
         }
         if wayland || std::env::var_os("DISPLAY").is_none() {

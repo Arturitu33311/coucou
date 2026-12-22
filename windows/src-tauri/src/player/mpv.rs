@@ -298,10 +298,16 @@ fn launch_video_mpv(sock: &Path, wid: u64) -> io::Result<()> {
         .stderr(Stdio::null())
         .status();
     let mut cmd = Command::new("mpv");
-    cmd.arg(format!("--wid={wid}"))
-        // No user/system scripts: /etc/mpv/scripts/mpris.so (mpv-mpris) would put this silent copy on
-        // MPRIS as a second "song", which the pill, the wallpaper and play/pause then took for the real one.
-        .arg("--load-scripts=no")
+    if wid == 0 {
+        // Plasma on Wayland has no window id to draw into: mpv opens a window of its own and a KWin script
+        // (desktop_player/kwin.rs) keeps it under the player, by its app id.
+        cmd.arg("--wayland-app-id=coucou-video").arg("--title=Coucou video").arg("--no-border");
+    } else {
+        cmd.arg(format!("--wid={wid}"));
+    }
+    // No user/system scripts: /etc/mpv/scripts/mpris.so (mpv-mpris) would put this silent copy on
+    // MPRIS as a second "song", which the pill, the wallpaper and play/pause then took for the real one.
+    cmd.arg("--load-scripts=no")
         .arg("--ytdl=no")
         .arg("--no-audio")
         .arg("--idle=yes")

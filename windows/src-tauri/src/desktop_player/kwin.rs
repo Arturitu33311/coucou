@@ -21,10 +21,15 @@ use dbus::message::MatchRule;
 
 /// The window the script watches for: what `window.rs` titles the player's window.
 pub const CAPTION: &str = "Coucou desktop";
+/// The video mpv's Wayland app id (player/mpv.rs launches it with it).
+pub const VIDEO_CLASS: &str = "coucou-video";
 const REPLY_INTERFACE: &str = "fr.louisraille.Coucou.Desktop";
 const KWIN: &str = "org.kde.KWin";
 /// One script, one name: loading again first unloads a stale copy left by a crashed run.
 const SCRIPT_NAME: &str = "coucou-desktop";
+
+/// A monitor's place: x, y, width, height in logical pixels.
+pub type Rect = (i32, i32, u32, u32);
 
 /// Whether this session is Plasma on Wayland, where this module is the way.
 pub fn applies(session_type: &str, desktop: &str) -> bool {
@@ -41,22 +46,47 @@ fn is_unique_name(name: &str) -> bool {
 
 /// The script. `geo` is the player monitor's (x, y, width, height) in logical pixels; None leaves the place alone.
 /// Works on Plasma 6 (`windowList`, `desktops`) and Plasma 5 (`clientList`, `onAllDesktops`).
-pub fn script(pid: u32, geo: Option<(i32, i32, u32, u32)>, reply_to: &str) -> Option<String> {
+pub fn script(pid: u32, geo: Option<Rect>, vgeo: Option<Rect>, reply_to: &str) -> Option<String> {
     if !is_unique_name(reply_to) {
         return None;
     }
-    let geo = match geo {
+    let js = |r: Option<Rect>| match r {
         Some((x, y, w, h)) => format!("{{x: {x}, y: {y}, width: {w}, height: {h}}}"),
         None => "null".to_string(),
     };
+    let (geo, vgeo) = (js(geo), js(vgeo));
     Some(format!(
         r#"(function () {{
     var PID = {pid};
     var GEO = {geo};
+    var VGEO = {vgeo};
     var plasma6 = typeof workspace.windowList === "function";
     var last = null;
     function all() {{ return plasma6 ? workspace.windowList() : workspace.clientList(); }}
     function mine(w) {{ return w.pid === PID && w.caption === "{CAPTION}"; }}
+    function video(w) {{ return w.resourceClass === "{VIDEO_CLASS}"; }}
+    function under(w, g) {{
+        try {{
+            w.keepBelow = true;
+            w.noBorder = true;
+            w.skipTaskbar = true;
+            w.skipPager = true;
+            w.skipSwitcher = true;
+            if (plasma6) w.desktops = []; else w.onAllDesktops = true;
+            if (g) w.frameGeometry = g;
+        }} catch (e) {{}}
+    }}
+    function player() {{
+        var l = all();
+        for (var i = 0; i < l.length; i++) if (mine(l[i])) return l[i];
+        return null;
+    }}
+    // the video sits under the page (which is transparent over it): the player goes back above it
+    function settle(w) {{
+        under(w, VGEO);
+        var p = player();
+        try {{ if (p) {{ if (plasma6) workspace.raiseWindow(p); else workspace.raiseClient(p); }} }} catch (e) {{}}
+    }}
     function place(w) {{
         try {{
             w.keepBelow = true;
@@ -76,7 +106,7 @@ pub fn script(pid: u32, geo: Option<(i32, i32, u32, u32)>, reply_to: &str) -> Op
         var list = all(), any = false;
         for (var i = 0; i < list.length && !any; i++) {{
             var w = list[i];
-            if (w.pid !== PID && w.normalWindow && !w.minimized && !w.skipTaskbar && here(w)) any = true;
+            if (w.pid !== PID && !video(w) && w.normalWindow && !w.minimized && !w.skipTaskbar && here(w)) any = true;
         }}
         if (any !== last) {{
             last = any;
@@ -85,9 +115,10 @@ pub fn script(pid: u32, geo: Option<(i32, i32, u32, u32)>, reply_to: &str) -> Op
     }}
     function watch(w) {{
         if (mine(w)) place(w);
+        if (video(w)) settle(w);
         try {{ w.minimizedChanged.connect(report); }} catch (e) {{}}
         try {{ (w.desktopsChanged || w.desktopChanged).connect(report); }} catch (e) {{}}
-        try {{ w.captionChanged.connect(function () {{ if (mine(w)) place(w); report(); }}); }} catch (e) {{}}
+        try {{ w.captionChanged.connect(function () {{ if (mine(w)) place(w); if (video(w)) settle(w); report(); }}); }} catch (e) {{}}
     }}
     function on(names, fn) {{
         for (var i = 0; i < names.length; i++) {{
@@ -113,18 +144,18 @@ fn script_path() -> Option<PathBuf> {
 
 /// Loads the script into KWin and answers its `Visible` calls until the app exits: `on_visible(true)` means the
 /// desktop is in view (no ordinary window of anyone else on screen). One thread, asleep between calls.
-pub fn start(geo: Option<(i32, i32, u32, u32)>, on_visible: impl Fn(bool) + Send + 'static) {
+pub fn start(geo: Option<Rect>, vgeo: Option<Rect>, on_visible: impl Fn(bool) + Send + 'static) {
     let _ = std::thread::Builder::new().name("desktop-kwin".into()).spawn(move || {
-        if let Err(e) = run(geo, on_visible) {
+        if let Err(e) = run(geo, vgeo, on_visible) {
             crate::log::line(format!("desktop player: the KWin script did not start: {e}"));
         }
     });
 }
 
-fn run(geo: Option<(i32, i32, u32, u32)>, on_visible: impl Fn(bool) + Send + 'static) -> Result<(), String> {
+fn run(geo: Option<Rect>, vgeo: Option<Rect>, on_visible: impl Fn(bool) + Send + 'static) -> Result<(), String> {
     let conn = Connection::new_session().map_err(|e| e.to_string())?;
     let reply_to = conn.unique_name().to_string();
-    let text = script(std::process::id(), geo, &reply_to).ok_or("no bus name")?;
+    let text = script(std::process::id(), geo, vgeo, &reply_to).ok_or("no bus name")?;
     let path = script_path().ok_or("no XDG_RUNTIME_DIR")?;
     let _ = std::fs::remove_file(&path);
     std::fs::OpenOptions::new()
@@ -185,15 +216,15 @@ mod tests {
 
     #[test]
     fn only_a_bus_unique_name_goes_into_the_script() {
-        assert!(script(1, None, ":1.42").is_some());
+        assert!(script(1, None, None, ":1.42").is_some());
         for bad in ["", ":1", "org.kde.KWin", ":1.42\"); x(\"", ":1.4a"] {
-            assert!(script(1, None, bad).is_none(), "{bad}");
+            assert!(script(1, None, None, bad).is_none(), "{bad}");
         }
     }
 
     #[test]
     fn the_script_holds_our_numbers_and_constants_only() {
-        let text = script(4242, Some((-1920, 0, 1920, 1080)), ":1.42").unwrap();
+        let text = script(4242, Some((-1920, 0, 1920, 1080)), Some((0, 0, 3840, 2160)), ":1.42").unwrap();
         assert!(text.contains("var PID = 4242;"));
         assert!(text.contains("var GEO = {x: -1920, y: 0, width: 1920, height: 1080};"));
         assert!(text.contains(r#"w.caption === "Coucou desktop""#));
@@ -201,7 +232,15 @@ mod tests {
         for name in ["windowList", "clientList", "windowAdded", "clientAdded", "onAllDesktops", "desktops = []"] {
             assert!(text.contains(name), "{name}");
         }
-        assert!(script(1, None, ":1.2").unwrap().contains("var GEO = null;"));
+        assert!(text.contains("var VGEO = {x: 0, y: 0, width: 3840, height: 2160};"));
+        assert!(text.contains(r#"w.resourceClass === "coucou-video""#));
+        assert!(script(1, None, None, ":1.2").unwrap().contains("var GEO = null;"));
+    }
+
+    #[test]
+    fn the_video_class_is_the_app_id_mpv_is_launched_with() {
+        assert_eq!(VIDEO_CLASS, "coucou-video");
+        assert!(include_str!("../player/mpv.rs").contains("--wayland-app-id=coucou-video"));
     }
 
     #[test]

@@ -27,11 +27,13 @@
 - `rotacion.py`: en sesión Wayland sale con un mensaje claro; `COUCOU_FONDOS_X11=1` lo prueba por XWayland.
 - `bridge.ts`: documenta las razones nuevas (`plasma`, `unsupported`).
 
+- **Video de fondo en Plasma Wayland** (`player/mpv.rs`, `video.rs`, `kwin.rs`): sin id de ventana (`window_xid` devuelve 0), mpv abre ventana propia con `--wayland-app-id=coucou-video --title="Coucou video" --no-border`; el mismo script de KWin la reconoce por `resourceClass`, la deja debajo, con la geometría del monitor, y vuelve a subir el reproductor encima (la página es transparente sobre el video). Sin probar: el orden entre dos ventanas `keepBelow` puede no respetarse.
+- **Fondos rotativos en Plasma Wayland** (`rotacion.py`): mpv con `--wayland-app-id=coucou-fondo` (el motor de Wallpaper Engine, por XWayland) y un script de KWin cargado con `gdbus` por proceso (`script_kwin`), que lo deja debajo/sin borde/en todos los escritorios. Límite conocido: no se puede saber qué tapa el fondo, así que **no se congela** cuando hay ventanas encima (gasta CPU/GPU), y Coucou no puede fotografiar la ventana del fondo (usa el fotograma del video).
+
 ## Sigue sin portar (y por qué)
-- **Video de fondo** (`video.rs`): mpv se incrusta con `--wid` en una ventana GTK X11; en Wayland no hay id y el reproductor cae a la escena de la página («no window for the video»). Portarlo: mpv con ventana propia (`--wayland-app-id=coucou-video --no-border`) y el mismo script de KWin con `keepBelow` y la geometría del monitor; el orden vídeo-bajo-página no está garantizado.
-- **Fondos rotativos** (`rotacion.py`): Xlib/xdotool/xprop. Portar = reemplazar «qué ventanas hay» por el script de KWin y la ventana del fondo por mpv/linux-wallpaperengine con app-id + `keepBelow`.
-- **COSMIC/wlroots**: el reproductor necesita layer-shell (capa Background) y `ext-foreign-toplevel-list`; sin código.
-- **GNOME Wayland**: sin layer-shell ni API de ventanas; se sigue forzando XWayland.
+- **COSMIC/wlroots**: el reproductor y los fondos necesitan layer-shell (capa Background) y `ext-foreign-toplevel-list`; sin código ni compositor donde probar.
+- **GNOME Wayland**: sin layer-shell ni API de ventanas; se sigue forzando XWayland (y `rotacion.py` se niega salvo `COUCOU_FONDOS_X11=1`).
+- **Congelar el fondo cuando está tapado** en Wayland (necesita leer la lista de ventanas de KWin desde Python: un servicio D-Bus pequeño).
 
 ## Diseño propuesto para el reproductor de escritorio en Wayland
 **Primero comprobar el compositor** (en la PC nueva, antes de escribir código): `wayland-info | grep -E "layer_shell|foreign_toplevel|ext_"`. Las fuentes se contradicen sobre si KWin acepta `wlr-layer-shell` para fondos de otras apps; COSMIC y wlroots sí.

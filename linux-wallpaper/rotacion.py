@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fondos de Wallpaper Engine cuando no suena nada (GNOME sobre X11).
+"""Fondos de Wallpaper Engine cuando no suena nada (GNOME sobre X11; Plasma sobre Wayland con KWin).
 
 Tras `idle_minutes` sin música pone un fondo como ventana de escritorio y lo cambia cada
 `rotate_minutes`; al sonar algo lo quita. Las listas son por perfil (/tmp/zorin-profile).
@@ -170,7 +170,10 @@ def reparar_xauth():
 
 
 def rects_visibles(propios):
-    """Rectángulos de las ventanas normales a la vista en el escritorio actual (sin el fondo ni los de Coucou)."""
+    """Rectángulos de las ventanas normales a la vista en el escritorio actual (sin el fondo ni los de Coucou).
+    En Wayland no hay forma de leerlos desde fuera: nunca se considera tapado (el fondo no se congela)."""
+    if en_wayland():
+        return []
     try:
         from Xlib import X, display
         if "d" not in _X:
@@ -360,6 +363,8 @@ def lanzar(fondo, fps, mon=None):
         cmd = ["mpv", "--no-config", "--no-audio", "--loop-file=inf", "--hwdec=auto-safe", "--no-border",
                "--panscan=1", "--x11-name=coucou-fondo", "--load-scripts=no", "--geometry=%sx%s+%s+%s" % (tam + pos), "--", fondo]
         cwd = None
+    if en_wayland():
+        return lanzar_wayland(cmd, cwd, tam, pos)
     activa = sh("xdotool", "getactivewindow")
     if not a_la_vista(activa):
         activa = ""
@@ -389,6 +394,25 @@ def lanzar(fondo, fps, mon=None):
     return p
 
 
+def lanzar_wayland(cmd, cwd, tam, pos):
+    """Wayland (Plasma): mpv con app-id propio (el motor, por XWayland), y un script de KWin lo pone de fondo."""
+    if cmd[0] == "mpv":
+        cmd = cmd[:1] + ["--wayland-app-id=coucou-fondo"] + cmd[1:]
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         preexec_fn=morir_con_el_padre)
+    p.script = "coucou-fondo-%d" % p.pid
+    if not cargar_kwin(p.script, script_kwin(p.pid, *pos, *tam)):
+        log("KWin no aceptó el script del fondo")
+        parar(p)
+        return None
+    time.sleep(3)  # las escenas que el motor no sabe leer mueren aquí
+    if p.poll() is not None:
+        descargar_kwin(p.script)
+        return None
+    p.ventana = None  # sin id de X11: Coucou no puede fotografiar la ventana y usa el fotograma del video
+    return p
+
+
 def de_coucou(nombre):
     ids = sh("xdotool", "search", "--onlyvisible", "--name", "^%s$" % nombre).split()
     return int(ids[-1]) if ids else None
@@ -396,6 +420,8 @@ def de_coucou(nombre):
 
 def vigilar_orden(p):
     """Coucou puede volver a subir su video por encima: se repone el orden solo cuando está mal."""
+    if en_wayland():
+        return  # KWin ya lo mantiene debajo (keepBelow)
     pila = pila_actual()
     reproductor, video = de_coucou("Coucou desktop"), video_de_coucou()
     if not mal_ordenado(pila, p.ventana, reproductor, video):
@@ -410,6 +436,8 @@ def vigilar_orden(p):
 
 def destapar_reproductor():
     """Sin fondo puesto: si el video de Coucou quedó sobre su reproductor, se vuelve a mapear el reproductor."""
+    if en_wayland():
+        return
     reproductor, video = de_coucou("Coucou desktop"), video_de_coucou()
     if reproductor and video and tapado(pila_actual(), reproductor, video):
         log("el video tapaba el reproductor: lo vuelvo a mapear")
@@ -484,6 +512,8 @@ def origen():
 def parar(p):
     for e in getattr(p, "extras", []):
         parar(e)
+    if p is not None and getattr(p, "script", None):
+        descargar_kwin(p.script)
     if p is None or p.poll() is not None:
         return
     try:
@@ -544,16 +574,65 @@ def anotar(ventana, nota=NOTA):
         f.write(str(ventana))
 
 
-def sin_x11_nativo(entorno=os.environ):
-    """True en una sesión Wayland: aquí todo es X11 (ventanas de escritorio EWMH, xdotool, xprop, mpv con
-    --x11-name) y un compositor Wayland solo ve XWayland. COUCOU_FONDOS_X11=1 lo intenta igualmente por XWayland."""
+def en_wayland(entorno=os.environ):
+    """Sesión Wayland (y no se pidió COUCOU_FONDOS_X11=1, que fuerza el camino X11 por XWayland). Ahí no hay
+    xdotool/xprop/EWMH: el fondo se coloca con un script de KWin (Plasma) y no se mide qué lo tapa."""
     return entorno.get("XDG_SESSION_TYPE", "").lower() == "wayland" and entorno.get("COUCOU_FONDOS_X11") != "1"
 
 
+def script_kwin(pid, x, y, ancho, alto):
+    """Script de KWin que, al aparecer la ventana del proceso `pid` (o si ya está), la deja como fondo: debajo de todo,
+    sin borde, fuera de barra/selector, en todos los escritorios y sobre el monitor dado. Solo números nuestros."""
+    pid, x, y, ancho, alto = (int(v) for v in (pid, x, y, ancho, alto))
+    return """(function () {
+    var PID = %d, GEO = {x: %d, y: %d, width: %d, height: %d};
+    var plasma6 = typeof workspace.windowList === "function";
+    function place(w) {
+        if (w.pid !== PID) return;
+        try {
+            w.keepBelow = true; w.noBorder = true; w.skipTaskbar = true; w.skipPager = true; w.skipSwitcher = true;
+            if (plasma6) w.desktops = []; else w.onAllDesktops = true;
+            w.frameGeometry = GEO;
+        } catch (e) {}
+    }
+    var list = plasma6 ? workspace.windowList() : workspace.clientList();
+    for (var i = 0; i < list.length; i++) place(list[i]);
+    var added = workspace.windowAdded || workspace.clientAdded;
+    if (added) added.connect(place);
+})();
+""" % (pid, x, y, ancho, alto)
+
+
+def cargar_kwin(nombre, texto):
+    """Carga y ejecuta un script en KWin por D-Bus (gdbus). Devuelve True si KWin lo aceptó."""
+    ruta = RUN / ("%s.js" % nombre)
+    with abrir_propio(ruta) as f:
+        f.truncate()
+        f.write(texto)
+    sh("gdbus", "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/Scripting",
+       "--method", "org.kde.kwin.Scripting.unloadScript", nombre)
+    salida = sh("gdbus", "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/Scripting",
+                "--method", "org.kde.kwin.Scripting.loadScript", str(ruta), nombre)
+    m = re.search(r"\((-?\d+),\)", salida)
+    if not m or int(m.group(1)) < 0:
+        return False
+    for objeto in ("/Scripting/Script%s" % m.group(1), "/%s" % m.group(1)):  # Plasma 6, Plasma 5
+        if sh("gdbus", "call", "--session", "--dest", "org.kde.KWin", "--object-path", objeto,
+              "--method", "org.kde.kwin.Script.run") != "":
+            return True
+    return False
+
+
+def descargar_kwin(nombre):
+    sh("gdbus", "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/Scripting",
+       "--method", "org.kde.kwin.Scripting.unloadScript", nombre)
+    (RUN / ("%s.js" % nombre)).unlink(missing_ok=True)
+
+
 def servicio():
-    if sin_x11_nativo():
-        sys.exit("sesión Wayland: la rotación de fondos aún es solo X11 (COUCOU_FONDOS_X11=1 prueba por XWayland; "
-                 "ver docs/WAYLAND-PORT.md)")
+    if en_wayland() and "KDE" not in os.environ.get("XDG_CURRENT_DESKTOP", "").upper().split(":"):
+        sys.exit("sesión Wayland sin Plasma: la rotación de fondos solo coloca ventanas con KWin "
+                 "(COUCOU_FONDOS_X11=1 prueba por XWayland; ver docs/WAYLAND-PORT.md)")
     candado = abrir_propio(LOCKFILE)
     try:
         fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -572,7 +651,8 @@ def servicio():
     try:
         while True:
             cfg = leer_config()
-            reparar_xauth()
+            if not en_wayland():
+                reparar_xauth()
             ahora = time.monotonic()
             # con una TV el video suena allá y el reproductor con sus fondos sigue en la laptop: la música no los quita
             musica = suena(sh("playerctl", "-a", "status", "-f", "{{playerName}}\t{{status}}")) and not con_tv()
