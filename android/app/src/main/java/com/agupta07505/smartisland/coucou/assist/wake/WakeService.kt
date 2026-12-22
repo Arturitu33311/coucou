@@ -68,6 +68,11 @@ class WakeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // a microphone foreground service without the mic permission throws and kills the whole app (and One UI then drops the live wallpapers)
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val note = notification()
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         else startForeground(NOTIFICATION_ID, note)
