@@ -573,7 +573,7 @@ class Resolver:
     def extract(self, video_id, fmt):
         # YouTube answers "Sign in to confirm you are not a bot" in bursts, then lets the same request through a
         # moment later: yt-dlp prints the error and hands back None, so it is asked again a little later.
-        for wait in (1.5, 4.0, None):
+        for wait in (1.5, 3.0, 3.0, 4.0, 4.0, 5.0, None):  # each try gets through about 4 in 10: seven make it about 97 %
             # one request at a time, a little apart: the current video, the next one's and the offset check asked
             # together are what sets the bot check off
             with self.gate:

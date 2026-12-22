@@ -139,3 +139,6 @@ html.tv, html.tv body, html.tv #dp { background: transparent !important; }
 html.tv .dp-kinetic { text-shadow: 0 2px 16px rgba(0, 0, 0, 0.85); }
 /* the video plays on the TV: its lyrics are there, not on this screen */
 html.tv-lyrics .dp-lyric, html.tv-lyrics .dp-kinetic { display: none !important; }
+
+/* YouTube Music is the only source: no Spotify / both switch */
+.dp-search-sources { display: none !important; }

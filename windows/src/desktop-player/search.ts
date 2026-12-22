@@ -71,7 +71,8 @@ export function buildSearch(container: HTMLElement, feedback: Feedback): SearchV
   const bothBtn = bar.querySelector<HTMLButtonElement>('[data-src="both"]')!;
   const sourceButtons = bar.querySelectorAll<HTMLButtonElement>(".dp-src-btn");
 
-  let activeSource: PlayerSource = "both";
+  // YouTube Music is the only source now (no Spotify): the source buttons are hidden
+  let activeSource: PlayerSource = "ytmusic";
   const gate = new QueryGate();
   let debounceTimer: number | null = null;
   let releaseTimer: number | null = null;
@@ -128,7 +129,6 @@ export function buildSearch(container: HTMLElement, feedback: Feedback): SearchV
 
   async function focusSearch() {
     cancelRelease();
-    void feedback.checkSpotify();
     // A desktop-type window without the keyboard gets no focus event: ask Rust first.
     await Bridge.desktopPlayerFocus(true);
     input.focus();
