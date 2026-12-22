@@ -334,7 +334,14 @@ fn video_launch(wid: u64, sock: &Path, layers: bool, mpvpaper: bool) -> (&'stati
     opts.push(format!("input-ipc-server={}", sock.display()));
     if wid == 0 && layers && mpvpaper {
         // mpvpaper needs a file to start with: a black frame, replaced by the first `loadfile`
-        return ("mpvpaper", vec!["-o".into(), opts.join(" "), "*".into(), "av://lavfi:color=c=black".into()]);
+        // mpvpaper writes `-o` into a config file where `#` starts a comment, so colours go as r/g/b and the
+        // background (black by default, and its syntax differs between mpv versions) is left out
+        let paper: Vec<String> = opts
+            .iter()
+            .filter(|o| !o.starts_with("background="))
+            .map(|o| o.replace("#FFFFFF", "1/1/1").replace("#000000", "0/0/0"))
+            .collect();
+        return ("mpvpaper", vec!["-o".into(), paper.join(" "), "*".into(), "av://lavfi:color=c=black".into()]);
     }
     let mut args: Vec<String> = Vec::new();
     if wid == 0 {
@@ -500,6 +507,7 @@ mod tests {
         assert_eq!(args[0], "-o");
         assert!(args[1].contains("input-ipc-server=/run/v.sock") && args[1].contains("saturation=-100"));
         assert_eq!(args[2], "*");
+        assert!(!args[1].contains('#') && !args[1].contains("background=") && args[1].contains("sub-color=1/1/1"));
         // Plasma: mpv with its own window, found by the KWin script through the app id
         let (prog, args) = video_launch(0, sock, false, true);
         assert_eq!(prog, "mpv");
