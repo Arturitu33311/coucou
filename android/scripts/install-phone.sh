@@ -48,8 +48,9 @@ if [ "$build" = 1 ] || [ ! -f "$apk" ]; then
 fi
 [ -f "$apk" ] || { echo "no APK at $apk" >&2; exit 1; }
 
+# -d: versionCode is the commit count, and a build from another branch may have a lower one (debug APKs allow it).
 echo "installing on $serial with the store as installer…"
-"${A[@]}" install -r -i com.android.vending "$apk" || exit 1
+"${A[@]}" install -r -d -i com.android.vending "$apk" || exit 1
 sleep 4   # right after `install -r` the services are still restarting
 
 inst="$("${A[@]}" shell pm list packages --user 0 -i "$PKG" | tr -d '\r')"

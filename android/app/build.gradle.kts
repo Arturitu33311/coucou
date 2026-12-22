@@ -22,6 +22,12 @@ val hasReleaseSigning = signingStoreFile.isPresent &&
     signingKeyAlias.isPresent &&
     signingKeyPassword.isPresent
 
+// One more per commit, so two APKs can be told apart on the phone (it was 8 from November to December 2026).
+val commitCount = providers.exec {
+    commandLine("git", "rev-list", "--count", "HEAD")
+    isIgnoreExitValue = true
+}.standardOutput.asText.map { it.trim().toIntOrNull() ?: 0 }
+
 android {
     namespace = "com.agupta07505.smartisland"
     compileSdk = 36
@@ -30,7 +36,7 @@ android {
         applicationId = "com.agupta07505.smartisland"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
+        versionCode = maxOf(9, commitCount.get())
         versionName = "7.0.0"
     }
 
