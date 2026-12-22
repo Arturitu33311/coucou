@@ -1828,6 +1828,7 @@ pub fn run() {
                 phone_link::stop_on_exit(app);
                 notes::shutdown(app);
                 awake::release();
+                audiolink::tv_block_on_exit();
             }
         });
 }

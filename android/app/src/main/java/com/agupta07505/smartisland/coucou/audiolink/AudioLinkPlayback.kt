@@ -18,11 +18,14 @@ fun playbackPlan(queuedMs: Int, started: Boolean, maxQueueMs: Int = MAX_QUEUE_MS
     else -> PlaybackAction.Play
 }
 
-const val PREBUFFER_MS = 60
+const val PREBUFFER_MS = 30
 const val MAX_QUEUE_MS = 200
 
-/** How much sound the speaker's buffer holds (and so about the delay it adds) unless the system needs more. */
-const val BUFFER_MS = 120
+/**
+ * How much sound the speaker's buffer holds (and so about the delay it adds) unless the system needs more. It was 120 ms;
+ * the tuner below grows it by itself after real cuts, so a good network keeps the saving (2026-12-17, TV through the relay).
+ */
+const val BUFFER_MS = 60
 
 /** The buffer to ask the system for, given the smallest it accepts (in ms). */
 fun trackBufferMs(minBufferMs: Int): Int = maxOf(minBufferMs, BUFFER_MS)
@@ -31,8 +34,14 @@ fun trackBufferMs(minBufferMs: Int): Int = maxOf(minBufferMs, BUFFER_MS)
 fun queueLimitMs(bufferMs: Int): Int = maxOf(MAX_QUEUE_MS, bufferMs + 40)
 
 /** How much the speaker buffer grows after a real cut, and how long without cuts before it shrinks again. */
-const val TUNER_STEP_MS = 80
-const val TUNER_DECAY_AFTER_MS = 60_000L
+const val TUNER_STEP_MS = 60
+const val TUNER_DECAY_AFTER_MS = 15_000L
+
+/**
+ * The most the tuner grows the buffer to (the track keeps its larger capacity). On 2026-12-17 a bursty 2.4 GHz Wi-Fi (ping peaks
+ * of 60 to 380 ms) sent it to 600 ms after seven cuts: an audible delay worse than a rare cut. Past this, a cut is accepted.
+ */
+const val TUNER_MAX_MS = 300
 
 /** The buffer grows at most this often, so one burst of drops cannot send it to the maximum at once. */
 const val TUNER_MIN_GAP_MS = 2_000L
@@ -52,7 +61,7 @@ const val BUFFER_CAPACITY_MS = 600
  */
 class JitterTuner(
     private val baseMs: Int,
-    private val capacityMs: Int = BUFFER_CAPACITY_MS,
+    private val capacityMs: Int = TUNER_MAX_MS,
     private val stepMs: Int = TUNER_STEP_MS,
     private val decayAfterMs: Long = TUNER_DECAY_AFTER_MS,
     private val minGapMs: Long = TUNER_MIN_GAP_MS,
