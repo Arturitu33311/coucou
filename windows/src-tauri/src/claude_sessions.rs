@@ -107,6 +107,12 @@ fn find_agent(id: &str) -> Result<(String, String), String> {
         .ok_or_else(|| "That agent is no longer running".to_string())
 }
 
+/// May this agent be typed into? Not while it waits for an answer (a key could pick an option of its
+/// permission dialog), nor when its state cannot be told.
+fn takes_typing(agent: &Result<(String, String), String>) -> bool {
+    matches!(agent, Ok((state, _)) if state != "blocked")
+}
+
 // ── Transcript ────────────────────────────────────────────────────────────────
 
 fn transcript_path(projects: &Path, session_id: &str) -> Option<PathBuf> {
@@ -359,11 +365,24 @@ pub fn send(id: &str, text: &str) -> Result<(), String> {
             .map(|stdin| stdin.write_all(bytes).and_then(|_| stdin.flush()).is_ok())
             .unwrap_or(false)
     };
+    // Attaching took seconds: the agent may have stopped at a permission meanwhile. Asked again before the
+    // text and before every Enter; what is left is the instant between the answer and the key.
+    const WAITING: &str = "This agent is now waiting for an answer: answer its card, or in its terminal";
+    if !takes_typing(&find_agent(id)) {
+        finish(&mut child);
+        return Err(WAITING.into());
+    }
     if !type_in(clean.as_bytes()) {
         finish(&mut child);
         return Err("Could not type into the agent's session".into());
     }
     std::thread::sleep(Duration::from_millis(350));
+    if !takes_typing(&find_agent(id)) {
+        type_in(b"\x15"); // take the text back out, without an Enter
+        std::thread::sleep(Duration::from_millis(300));
+        finish(&mut child);
+        return Err(WAITING.into());
+    }
     type_in(b"\r");
 
     // Without a transcript to check there is nothing to confirm against.
@@ -383,6 +402,9 @@ pub fn send(id: &str, text: &str) -> Result<(), String> {
             std::thread::sleep(Duration::from_millis(250));
         }
         if attempt < 2 {
+            if !takes_typing(&find_agent(id)) {
+                break;
+            }
             type_in(b"\r");
         }
     }
@@ -568,6 +590,15 @@ fn first_id(out: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blocked_or_unknown_agent_is_not_typed_into() {
+        let agent = |state: &str| Ok((state.to_string(), String::new()));
+        assert!(takes_typing(&agent("working")));
+        assert!(takes_typing(&agent("done")));
+        assert!(!takes_typing(&agent("blocked")));
+        assert!(!takes_typing(&Err("claude agents failed".into())));
+    }
 
     #[test]
     fn the_agents_queue_is_visible_as_queued_messages() {
