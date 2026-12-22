@@ -244,6 +244,7 @@ let videoSyncTimer: number | null = null;
 
 /** Asks for the song's music video (once per song); the page's own scene stays until it plays. */
 async function syncVideo(t: MusicTrack | null) {
+  if (TV) return;
   const key = videoKeyOf(t);
   if (key === videoKey) return;
   videoKey = key;
@@ -260,7 +261,7 @@ async function syncVideo(t: MusicTrack | null) {
   const playing = t.status === "Playing";
   const shown = await Bridge.desktopVideo(t.title, t.artists, t.lengthMs / 1000, musicPosition(t as MusicInfo) / 1000, playing);
   if (!videoGate.isCurrent(seq)) return;
-  setVideo(!!shown?.shown);
+  setVideo(!!shown?.shown, !!shown?.separate);
   pickedLyrics = !!shown?.shown && (!!shown.lyrics || drawnLyricsFor === key);
   setVideoLyrics(pickedLyrics, t.title);
   syncVideoPlay();
@@ -269,13 +270,14 @@ async function syncVideo(t: MusicTrack | null) {
 
 /** Lines the video up with where the song is now. */
 function syncVideoPosition() {
-  if (!track || !root.classList.contains("has-video")) return;
+  if (TV) return;
+  if (!track || !videoOn) return;
   void Bridge.desktopVideoSync(musicPosition(track as MusicInfo) / 1000);
 }
 
 /** The periodic line-up runs while a video shows, the song plays and the page is seen. */
 function syncVideoTimer() {
-  const want = root.classList.contains("has-video") && track?.status === "Playing" && !document.hidden;
+  const want = videoOn && track?.status === "Playing" && pageSeen();
   if (want && videoSyncTimer == null) {
     videoSyncTimer = window.setInterval(syncVideoPosition, VIDEO_SYNC_MS);
   } else if (!want && videoSyncTimer != null) {
@@ -298,16 +300,33 @@ function setVideoLyrics(on: boolean, title: string) {
   paintLyric();
 }
 
-function setVideo(on: boolean) {
-  root.classList.toggle("has-video", on);
-  document.documentElement.classList.toggle("has-video", on);
+/** A video plays somewhere (this drives the line-up with the song), and whether that is on another monitor (a TV):
+ *  then this page keeps its own background and the lyrics go to the video as subtitles, and the page being covered
+ *  or hidden on this screen does not pause the video. `has-video` (the layout) is only for a video behind this page. */
+let videoOn = false;
+let videoSeparate = false;
+const pageSeen = () => videoSeparate || !document.hidden;
+
+function setVideo(on: boolean, separate = videoSeparate) {
+  videoOn = on;
+  videoSeparate = on && separate;
+  const behind = on && !separate;
+  root.classList.toggle("has-video", behind);
+  document.documentElement.classList.toggle("has-video", behind);
+  // the lyrics belong to the TV (its own window, TV above): not on this screen while the video plays there
+  document.documentElement.classList.toggle("tv-lyrics", videoSeparate);
 }
+
+/** This page is the TV's lyrics window (label `desktop-tv`): only the animated lyrics, no controls, no video. */
+const TV = (window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } })
+  .__TAURI_INTERNALS__?.metadata?.currentWindow?.label === "desktop-tv";
 
 /** The video plays while the song plays and the page is seen; a seek or a resume lines it up again. */
 function syncVideoPlay() {
+  if (TV) return;
   syncVideoTimer();
-  if (!root.classList.contains("has-video")) return;
-  const paused = !(track?.status === "Playing" && !document.hidden);
+  if (!videoOn) return;
+  const paused = !(track?.status === "Playing" && pageSeen());
   const at = track ? musicPosition(track as MusicInfo) : 0;
   // a seek moves the song away from its own clock: the video follows at once
   const now = Date.now();
@@ -610,7 +629,7 @@ function syncRest() {
 }
 
 function setWallpaper(on: boolean) {
-  hasWallpaper = on;
+  hasWallpaper = on && !TV;
   root.classList.toggle("has-wallpaper", on);
   document.documentElement.classList.toggle("has-wallpaper", on);
   syncRest();
@@ -657,6 +676,16 @@ function wake() {
   barView?.tick();
 }
 
+/** In the TV window everything but the animated lyrics goes: each ancestor of `kinetic` loses its other children. */
+function onlyKinetic() {
+  let n: HTMLElement = kinetic.root;
+  while (n !== root && n.parentElement) {
+    const p = n.parentElement;
+    for (const c of Array.from(p.children)) if (c !== n) (c as HTMLElement).style.display = "none";
+    n = p;
+  }
+}
+
 async function main() {
   layout();
   paintScene();
@@ -693,28 +722,38 @@ async function main() {
 
   // the video stream stopped on its own: the page's scene again, never a black window
   void onEvent("desktop-video-gone", () => {
-    setVideo(false);
+    setVideo(false, false);
     setVideoLyrics(false, "");
     syncVideoTimer();
   });
   // read off the picture a few seconds in: this video draws the words itself
+  // the TV's window learns from the other one whether the video draws the words itself
+  void onEvent<boolean>("desktop-tv-drawn", (on) => {
+    if (TV) setVideoLyrics(on, "");
+  });
   void onEvent("desktop-video-lyrics", () => {
+    if (TV) setVideoLyrics(true, "");
     if (!track) return;
     drawnLyricsFor = videoKey;
-    if (!root.classList.contains("has-video")) return;
+    if (!videoOn) return;
     pickedLyrics = true;
     setVideoLyrics(true, track.title);
   });
   // the dropped stream was resolved again and plays where the song is
   void onEvent("desktop-video-back", () => {
     if (!track) return;
-    setVideo(true);
+    setVideo(true, videoSeparate);
     setVideoLyrics(pickedLyrics, track.title);
     videoPaused = null;
     syncVideoPlay();
     syncVideoPosition();
   });
 
+  if (TV) {
+    document.documentElement.classList.add("tv");
+    root.classList.add("immersive");
+    void Bridge.desktopVideoDrawn().then((on) => setVideoLyrics(on === true, ""));
+  }
   const boot = await Bridge.boot();
   setLanguage(resolveLanguage(boot?.settings.language, systemLanguages()));
   musicOnline = !!boot?.settings.musicOnline;
@@ -723,6 +762,7 @@ async function main() {
   buildPanels();
   updatePanels();
   motion.enter();
+  if (TV) onlyKinetic();
 
   void onEvent<Settings>("settings-changed", (s) => {
     setLanguage(resolveLanguage(s.language, systemLanguages()));

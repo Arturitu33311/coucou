@@ -143,7 +143,7 @@ async fn connect_or_launch(sock: &Path, launcher: impl Fn() -> io::Result<()>) -
 /// The stream URL is already resolved (videod), so mpv only has to open it.
 const VIDEO_SETTLE: Duration = Duration::from_secs(10);
 
-fn video_socket_path() -> PathBuf {
+pub fn video_socket_path() -> PathBuf {
     socket_path().with_file_name("coucou-video.sock")
 }
 
@@ -170,6 +170,23 @@ pub async fn video_pause(paused: bool) {
     super::awake::set(!paused);
     if let Ok(s) = UnixStream::connect(video_socket_path()).await {
         let _ = send(s, &["set_property", "pause", if paused { "yes" } else { "no" }], None).await;
+    }
+}
+
+/// Puts the lyrics file on the video as its subtitles, `delay_s` after their own times (the video\'s intro); None takes
+/// them off. Nothing when no video mpv runs.
+pub async fn video_subtitles(file: Option<&Path>, delay_s: f64) {
+    if let Ok(s) = UnixStream::connect(video_socket_path()).await {
+        let _ = send(s, &["sub-remove"], None).await;
+    }
+    let Some(file) = file else { return };
+    if let Ok(s) = UnixStream::connect(video_socket_path()).await {
+        let d = format!("{delay_s:.3}");
+        let _ = send(s, &["set_property", "sub-delay", &d], None).await;
+    }
+    if let Ok(s) = UnixStream::connect(video_socket_path()).await {
+        let p = file.to_string_lossy().to_string();
+        let _ = send(s, &["sub-add", &p, "select"], None).await;
     }
 }
 
@@ -295,6 +312,14 @@ fn launch_video_mpv(sock: &Path, wid: u64) -> io::Result<()> {
         .arg("--saturation=-100")
         .arg("--osc=no")
         .arg("--osd-level=0")
+        // the lyrics on a TV are the video\'s subtitles (desktop_video_lyrics): big, white, outlined, low on the picture
+        .arg("--sub-auto=no")
+        .arg("--sub-font-size=58")
+        .arg("--sub-bold=yes")
+        .arg("--sub-color=#FFFFFF")
+        .arg("--sub-border-color=#000000")
+        .arg("--sub-border-size=3.5")
+        .arg("--sub-pos=90")
         .arg("--input-default-bindings=no")
         .arg("--input-vo-keyboard=no")
         .arg("--input-cursor=no")
@@ -376,7 +401,13 @@ fn command_json_observe(property: &str) -> String {
 pub async fn play_ytmusic(video_id: &str) -> Result<(), String> {
     let sock = socket_path();
     let s2 = sock.clone();
-    play_at(&sock, move || launch_mpv(&s2), video_id, SETTLE).await
+    let first = play_at(&sock, move || launch_mpv(&s2), video_id, SETTLE).await;
+    // a saved stream that no longer plays (the network changed): looked up again, once
+    if first.is_err() && super::warm::forget(video_id) {
+        let s2 = sock.clone();
+        return play_at(&sock, move || launch_mpv(&s2), video_id, SETTLE).await;
+    }
+    first
 }
 
 pub async fn pause() -> Result<(), String> {
@@ -403,10 +434,12 @@ fn launch_mpv(sock: &Path) -> io::Result<()> {
     cmd.arg("--no-video")
         .arg("--idle=yes")
         .arg(format!("--input-ipc-server={}", sock.display()))
-        // the next song's sound is opened before this one ends
-        .arg("--prefetch-playlist=yes")
+        // no --prefetch-playlist: mpv opens the page URL without yt-dlp and fails; warm.rs does that job
         .arg("--ytdl-format=bestaudio");
-    if let Some(opt) = ytdl_opt(home.as_deref()) {
+    let real = home.as_deref().map(|h| h.join(".local/bin/yt-dlp")).filter(|p| p.is_file());
+    if let Some(saved) = real.as_deref().and_then(super::warm::install_script) {
+        cmd.arg(format!("--script-opts=ytdl_hook-ytdl_path={}", saved.display()));
+    } else if let Some(opt) = ytdl_opt(home.as_deref()) {
         cmd.arg(opt);
     }
     if let Some(opt) = ytdl_config_opt(home.as_deref()) {

@@ -33,14 +33,35 @@ pub struct Win {
     pub hidamari: bool,
     /// A wallpaper of the rotation (linux-wallpaper/rotacion.py): linux-wallpaperengine's or mpv's desktop window.
     pub wallpaper: bool,
+    /// Where it is on the X screen (x, y, width, height), None when unknown (it then counts on every monitor).
+    pub rect: Option<(i32, i32, u32, u32)>,
+}
+
+/// A place on the X screen: x, y, width, height.
+pub type Area = (i32, i32, u32, u32);
+
+/// Whether a window is on `area` for the player: at least a quarter of it is inside (a window dragged half onto the
+/// TV covers the TV as much as the laptop; a sliver does not). Unknown place or no area: it counts.
+pub fn on_area(rect: Option<Area>, area: Option<Area>) -> bool {
+    let (Some((x, y, w, h)), Some((ax, ay, aw, ah))) = (rect, area) else { return true };
+    let dx = (x + w as i32).min(ax + aw as i32) - x.max(ax);
+    let dy = (y + h as i32).min(ay + ah as i32) - y.max(ay);
+    dx > 0 && dy > 0 && (dx as i64 * dy as i64) * 4 >= w as i64 * h as i64
 }
 
 const ALL_DESKTOPS: u32 = 0xFFFF_FFFF;
 
 /// True when no `normal && !hidden && !ours` window is on `current` (or on all workspaces).
 pub fn desktop_visible(wins: &[Win], current: u32) -> bool {
+    desktop_visible_on(wins, current, None)
+}
+
+/// The same, counting only the windows that are on `area` (the player's monitor): a window on the laptop screen
+/// does not hide the player on the TV, nor the other way round.
+pub fn desktop_visible_on(wins: &[Win], current: u32, area: Option<Area>) -> bool {
     !wins.iter().any(|w| {
         w.normal && !w.hidden && !w.ours && w.desktop.map_or(true, |d| d == current || d == ALL_DESKTOPS)
+            && on_area(w.rect, area)
     })
 }
 
@@ -202,7 +223,7 @@ pub fn start(app: tauri::AppHandle) {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use crate::desktop_player::window;
+    use crate::desktop_player::{video, window};
     use std::collections::HashSet;
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask, Window};
@@ -214,6 +235,7 @@ mod linux {
     pub struct Atoms {
         stacking: u32,
         current_desktop: u32,
+        geometry: u32,
         wm_desktop: u32,
         wm_state: u32,
         hidden: u32,
@@ -233,6 +255,7 @@ mod linux {
         Ok(Atoms {
             stacking: atom(c, "_NET_CLIENT_LIST_STACKING")?,
             current_desktop: atom(c, "_NET_CURRENT_DESKTOP")?,
+            geometry: atom(c, "_NET_DESKTOP_GEOMETRY")?,
             wm_desktop: atom(c, "_NET_WM_DESKTOP")?,
             wm_state: atom(c, "_NET_WM_STATE")?,
             hidden: atom(c, "_NET_WM_STATE_HIDDEN")?,
@@ -253,7 +276,7 @@ mod linux {
             .unwrap_or_default()
     }
 
-    fn read_win(c: &RustConnection, a: &Atoms, id: Window, me: u32) -> Win {
+    fn read_win(c: &RustConnection, a: &Atoms, root: Window, id: Window, me: u32) -> Win {
         let desktop = cards(c, id, a.wm_desktop, AtomEnum::CARDINAL, 1).first().copied();
         let hidden = cards(c, id, a.wm_state, AtomEnum::ATOM, 64).contains(&a.hidden);
         let types = cards(c, id, a.wtype, AtomEnum::ATOM, 16);
@@ -262,7 +285,12 @@ mod linux {
         let desktop_type = types.contains(&a.t_desktop);
         let hidamari = desktop_type && !ours && wm_class(c, a, id).map_or(false, |s| is_hidamari(&s));
         let wallpaper = desktop_type && !ours && id != video_xid() && wm_class(c, a, id).map_or(false, |s| is_wallpaper(&s));
-        Win { id, desktop, hidden, normal, ours, desktop_type, hidamari, wallpaper }
+        let rect = (|| {
+            let g = c.get_geometry(id).ok()?.reply().ok()?;
+            let t = c.translate_coordinates(id, root, 0, 0).ok()?.reply().ok()?;
+            Some((t.dst_x as i32, t.dst_y as i32, g.width as u32, g.height as u32))
+        })();
+        Win { id, desktop, hidden, normal, ours, desktop_type, hidamari, wallpaper, rect }
     }
 
     /// WM_CLASS is two NUL-separated strings (instance, class); joined with a space.
@@ -272,18 +300,23 @@ mod linux {
     }
 
     /// (desktop in view, the stacking list read)
-    fn compute(c: &RustConnection, a: &Atoms, root: Window, watched: &mut HashSet<Window>) -> (bool, Vec<Win>) {
+    /// (desktop in view on the player\'s monitor, the same on the video\'s monitor, the stacking list read)
+    fn compute(c: &RustConnection, a: &Atoms, root: Window, watched: &mut HashSet<Window>, area: Option<Area>, tv: Option<Area>) -> (bool, bool, Vec<Win>) {
         let current = cards(c, root, a.current_desktop, AtomEnum::CARDINAL, 1).first().copied().unwrap_or(0);
         let me = std::process::id();
         let mut wins = Vec::new();
         for id in cards(c, root, a.stacking, AtomEnum::WINDOW, 4096) {
             if watched.insert(id) {
-                // State changes (minimize, move to another workspace) arrive as PropertyNotify on the client.
-                let _ = c.change_window_attributes(id, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE));
+                // State changes (minimize, move to another workspace) arrive as PropertyNotify on the client, moves
+                // and resizes (to the other monitor) as ConfigureNotify.
+                let _ = c.change_window_attributes(
+                    id,
+                    &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
+                );
             }
-            wins.push(read_win(c, a, id, me));
+            wins.push(read_win(c, a, root, id, me));
         }
-        (desktop_visible(&wins, current), wins)
+        (desktop_visible_on(&wins, current, area), desktop_visible_on(&wins, current, tv), wins)
     }
 
     pub fn run(app: &tauri::AppHandle) -> R<()> {
@@ -294,7 +327,10 @@ mod linux {
         c.flush()?;
 
         let mut watched = HashSet::new();
-        let (mut last, first) = compute(&c, &a, root, &mut watched);
+        let (mut last, tv_first, first) = compute(&c, &a, root, &mut watched, window::player_rect(app), window::video_rect(app));
+        let mut last_tv = tv_first;
+        window::prepare(app);
+        video::follow_tv(app, tv_first);
         let mut above = foreign_desktop_above(&first);
         // true once we have dealt with the Hidamari window that is present (not before our window shows)
         let mut hidamari = false;
@@ -305,6 +341,7 @@ mod linux {
         loop {
             let retrying = retry_wanted(above, raises);
             let mut relevant = retrying;
+            let mut refit = false; // a monitor was plugged in or out: the player moves to the right one
             let mut next = if retrying {
                 // no event comes when a raise did not stick: look again soon
                 std::thread::sleep(std::time::Duration::from_millis(400));
@@ -314,7 +351,11 @@ mod linux {
             };
             // Drain what is already queued so a burst costs one recompute.
             while let Some(ev) = next {
+                if let Event::ConfigureNotify(_) = ev {
+                    relevant = true; // a window moved or was resized: maybe onto the other monitor
+                }
                 if let Event::PropertyNotify(p) = ev {
+                    refit |= p.window == root && p.atom == a.geometry;
                     relevant |= if p.window == root {
                         p.atom == a.stacking || p.atom == a.current_desktop
                     } else {
@@ -323,13 +364,21 @@ mod linux {
                 }
                 next = c.poll_for_event()?;
             }
+            relevant |= refit; // the player's monitor changed: who is on it changed too
+            if refit && window::is_shown() {
+                window::show(app);
+            }
             if !relevant {
                 continue;
             }
             // Forget windows that left the list so the set doesn't grow forever.
             let live: HashSet<Window> = cards(&c, root, a.stacking, AtomEnum::WINDOW, 4096).into_iter().collect();
             watched.retain(|w| live.contains(w));
-            let (now, wins) = compute(&c, &a, root, &mut watched);
+            let (now, tv, wins) = compute(&c, &a, root, &mut watched, window::player_rect(app), window::video_rect(app));
+            if tv != last_tv || refit {
+                last_tv = tv;
+                video::follow_tv(app, tv);
+            }
             publish_wallpaper(app, &wins);
             let now_above = foreign_desktop_above(&wins);
             let present = wins.iter().any(|w| w.hidamari);
@@ -412,7 +461,7 @@ mod linux {
             let root = c.setup().roots[screen].root;
             let a = super::atoms(&c).unwrap();
             let mut w = std::collections::HashSet::new();
-            println!("(desktop_visible, foreign_desktop_above) = {:?}", super::compute(&c, &a, root, &mut w));
+            println!("(desktop_visible, foreign_desktop_above) = {:?}", super::compute(&c, &a, root, &mut w, None, None));
         }
         use x11rb::connection::Connection;
     }
@@ -423,11 +472,11 @@ mod tests {
     use super::*;
 
     fn w(id: u32, desktop: Option<u32>) -> Win {
-        Win { id, desktop, hidden: false, normal: true, ours: false, desktop_type: false, hidamari: false, wallpaper: false }
+        Win { id, desktop, hidden: false, normal: true, ours: false, desktop_type: false, hidamari: false, wallpaper: false, rect: None }
     }
 
     fn desk(id: u32, ours: bool) -> Win {
-        Win { id, desktop: Some(ALL_DESKTOPS), hidden: false, normal: false, ours, desktop_type: true, hidamari: false, wallpaper: false }
+        Win { id, desktop: Some(ALL_DESKTOPS), hidden: false, normal: false, ours, desktop_type: true, hidamari: false, wallpaper: false, rect: None }
     }
 
     #[test]
@@ -441,6 +490,25 @@ mod tests {
     #[test]
     fn desktop_hidden_when_a_window_is_visible() {
         assert!(!desktop_visible(&[w(1, Some(0))], 0));
+    }
+
+    #[test]
+    fn only_the_windows_on_the_players_monitor_hide_it() {
+        let tv: Area = (0, 0, 3840, 2160);
+        let laptop: Area = (222, 2160, 1920, 1080);
+        let on = |r: Area| Win { rect: Some(r), ..w(1, Some(0)) };
+        // a window on the laptop does not hide the player on the TV, and one on the TV does
+        assert!(desktop_visible_on(&[on((300, 2200, 800, 600))], 0, Some(tv)));
+        assert!(!desktop_visible_on(&[on((300, 2200, 800, 600))], 0, Some(laptop)));
+        assert!(!desktop_visible_on(&[on((100, 100, 800, 600))], 0, Some(tv)));
+        assert!(desktop_visible_on(&[on((100, 100, 800, 600))], 0, Some(laptop)));
+        // half on each counts on both; a sliver of a quarter or less does not
+        assert!(!desktop_visible_on(&[on((1000, 1700, 1000, 920))], 0, Some(laptop)));
+        assert!(desktop_visible_on(&[on((1000, 2100, 1000, 800))], 0, Some(tv)));
+        assert!(desktop_visible_on(&[on((0, 2100, 1000, 1000))], 0, Some(tv)));
+        // unknown place or no area: counts everywhere, as before
+        assert!(!desktop_visible_on(&[w(1, Some(0))], 0, Some(tv)));
+        assert!(!desktop_visible_on(&[on((100, 100, 800, 600))], 0, None));
     }
 
     #[test]

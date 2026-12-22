@@ -97,7 +97,7 @@ class ReponerOrden(unittest.TestCase):
         proceso = unittest.mock.Mock(ventana=2)
         with unittest.mock.patch.multiple(
                 r, pila_actual=lambda: [1, 3, 2], ordenar=lambda v: hechos.append(("subir", v)),
-                de_coucou=lambda n: {"Coucou desktop": 3, "Coucou video": 1}[n],
+                de_coucou=lambda n: {"Coucou desktop": 3}[n], video_de_coucou=lambda: 1,
                 sh=lambda *a, **k: hechos.append(a[1:2] + a[-1:]) or ""):
             r.vigilar_orden(proceso)
         self.assertEqual(hechos, [("subir", 2), ("windowunmap", "2"), ("windowmap", "2"),
@@ -180,3 +180,16 @@ class Listas(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MonitorReproductor(unittest.TestCase):
+    def test_con_tv_el_reproductor_y_los_fondos_se_quedan_en_la_laptop(self):
+        lineas = [" 0: +*eDP-1 1920/344x1080/193+222+2160  eDP-1", " 1: +HDMI-1 3840/1872x2160/1053+0+0  HDMI-1"]
+        self.assertEqual(r.monitor_reproductor(lineas), (1920, 1080, 222, 2160))
+
+    def test_con_un_solo_monitor_es_el_principal(self):
+        self.assertEqual(r.monitor_reproductor([" 0: +*eDP-1 1920/344x1080/193+0+0  eDP-1"]), (1920, 1080, 0, 0))
+
+    def test_sin_lectura_none(self):
+        self.assertIsNone(r.monitor_reproductor([]))
+

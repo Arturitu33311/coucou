@@ -33,6 +33,53 @@ pub const RETRIES: u32 = 2;
 pub struct Shown {
     pub shown: bool,
     pub lyrics: bool,
+    /// The video plays on another monitor (a TV): the page keeps its own background and sends the lyrics for the video.
+    pub separate: bool,
+}
+
+/// One lyric line sent by the page for the video\'s subtitles: `t` in milliseconds.
+#[derive(serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct TvLine {
+    pub t: f64,
+    pub text: String,
+}
+
+fn srt_time(ms: i64) -> String {
+    let ms = ms.max(0);
+    format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+}
+
+/// The lyrics as an SRT file: each line lasts until the next one (at most 8 s, 5 s for the last); empty lines are
+/// the song\'s breaks and show nothing.
+pub fn srt(lines: &[TvLine]) -> String {
+    let mut out = String::new();
+    let mut n = 0;
+    for (i, l) in lines.iter().enumerate() {
+        let text = l.text.trim();
+        if text.is_empty() || !l.t.is_finite() {
+            continue;
+        }
+        let start = l.t as i64;
+        let end = lines.get(i + 1).map(|x| x.t as i64).filter(|e| *e > start).unwrap_or(start + 5000).min(start + 8000);
+        n += 1;
+        out.push_str(&format!("{n}\n{} --> {}\n{text}\n\n", srt_time(start), srt_time(end)));
+    }
+    out
+}
+
+/// Whether the video on screen draws the words itself: the TV's lyrics window asks when it opens (the event
+/// `desktop-tv-drawn` may have gone out before the window existed).
+static DRAWN: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+pub fn desktop_video_drawn() -> bool {
+    DRAWN.load(Ordering::SeqCst)
+}
+
+/// The page sends the song\'s lyrics for a video on another monitor: they become its subtitles (empty: none).
+#[tauri::command]
+pub async fn desktop_video_lyrics(lines: Vec<TvLine>) {
+    imp::lyrics(lines).await
 }
 
 /// A video is playing now (its window shows under the desktop player): the wallpaper action needs its frame.
@@ -83,9 +130,24 @@ fn store(a: &AtomicU64, v: f64) {
     a.store(v.to_bits(), Ordering::SeqCst)
 }
 
+/// The song's position reaches this PC late when it plays on the phone (Mochi uses the phone's own clock): the
+/// video runs this many seconds ahead of the position it is told. 1 s by default; `~/.config/coucou/video-trim-ms`
+/// (milliseconds, negative to delay the video) is read each time, so it can be tuned without a rebuild.
+fn trim_s() -> f64 {
+    if cfg!(test) {
+        return 0.0;
+    }
+    let path = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/coucou/video-trim-ms");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| t.trim().parse::<f64>().ok())
+        .map(|ms| (ms / 1000.0).clamp(-10.0, 10.0))
+        .unwrap_or(1.0)
+}
+
 /// Where the video should be for the song at `song_s`, given the video's intro.
 pub fn video_time_for(song_s: f64, offset_s: f64) -> f64 {
-    (song_s + offset_s).max(0.0)
+    (song_s + offset_s + trim_s()).max(0.0)
 }
 
 /// The smoothed drift after a new reading `d` (NaN `prev`: the first one counts alone).
@@ -143,9 +205,16 @@ pub async fn desktop_video_sync(position_s: f64) {
     imp::sync(position_s).await
 }
 
-/// The desktop player was shown (true) or hidden: the video window goes with it.
+/// The desktop player was shown (true) or hidden: the video window goes with it, unless the video has a monitor of
+/// its own (then `follow_tv` rules).
 pub fn follow_desktop(app: &tauri::AppHandle, shown: bool) {
     imp::follow_desktop(app, shown)
+}
+
+/// Whether the monitor the video plays on has no window over it (the watcher\'s answer for that monitor): the video
+/// window shows or hides with it, whatever the player\'s interface does on the laptop. With one monitor, nothing.
+pub fn follow_tv(app: &tauri::AppHandle, visible: bool) {
+    imp::follow_tv(app, visible)
 }
 
 #[cfg(target_os = "linux")]
@@ -194,6 +263,8 @@ mod imp {
         // The old song's video goes at once: the page's scene stands in until the new one plays.
         ACTIVE.store(false, Ordering::SeqCst);
         show_window(&app, false);
+        DRAWN.store(false, Ordering::SeqCst);
+        let _ = app.emit("desktop-tv-drawn", false);
         if title.trim().is_empty() {
             mpv::video_stop().await;
             return none;
@@ -258,7 +329,7 @@ mod imp {
                     mpv::video_pause(true).await;
                 }
                 ACTIVE.store(true, Ordering::SeqCst);
-                show_window(&app, crate::desktop_player::window::is_shown());
+                show_window(&app, wants_window(&app));
                 if !video.measured {
                     // shown from the song's own time; its real offset (a short intro) arrives later and the
                     // next sync moves the video there
@@ -291,8 +362,11 @@ mod imp {
                     if video.lyrics { "si" } else { "no" },
                     if lyrics && !video.lyrics { "si" } else { "no" }
                 ));
+                let separate = crate::desktop_player::window::separate_video(&app);
+                DRAWN.store(lyrics, Ordering::SeqCst);
+                let _ = app.emit("desktop-tv-drawn", lyrics);
                 tauri::async_runtime::spawn(watch(app, seq));
-                Shown { shown: true, lyrics }
+                Shown { shown: true, lyrics, separate }
             }
             Ok(()) => none,
             Err(e) => {
@@ -345,7 +419,7 @@ mod imp {
                 mpv::video_pause(true).await;
             }
             ACTIVE.store(true, Ordering::SeqCst);
-            show_window(&app, crate::desktop_player::window::is_shown());
+            show_window(&app, wants_window(&app));
             let _ = app.emit(BACK_EVENT, ());
         }
     }
@@ -387,7 +461,47 @@ mod imp {
         }
     }
 
+    /// Whether the monitor of a video that has one of its own is free of windows (the watcher tells it).
+    static TV_SHOWN: AtomicBool = AtomicBool::new(true);
+
+    /// Whether the video window should be on screen now: with a monitor of its own, when nothing covers that monitor;
+    /// otherwise, when the player\'s window shows.
+    fn wants_window(app: &AppHandle) -> bool {
+        if crate::desktop_player::window::separate_video(app) {
+            TV_SHOWN.load(Ordering::SeqCst)
+        } else {
+            crate::desktop_player::window::is_shown()
+        }
+    }
+
+    pub fn follow_tv(app: &AppHandle, visible: bool) {
+        TV_SHOWN.store(visible, Ordering::SeqCst);
+        if ACTIVE.load(Ordering::SeqCst) {
+            show_window(app, wants_window(app));
+        }
+    }
+
+    /// The page\'s lyrics become the video\'s subtitles; they follow the video\'s clock, so they stay lined up with the
+    /// song the way the picture does.
+    pub async fn lyrics(lines: Vec<TvLine>) {
+        if !ACTIVE.load(Ordering::SeqCst) {
+            return;
+        }
+        let text = srt(&lines);
+        if text.is_empty() {
+            mpv::video_subtitles(None, 0.0).await;
+            return;
+        }
+        let path = crate::settings::local_dir().join("tv-lyrics.srt");
+        if std::fs::write(&path, text).is_ok() {
+            mpv::video_subtitles(Some(&path), load(&OFFSET)).await;
+        }
+    }
+
     pub fn follow_desktop(app: &AppHandle, shown: bool) {
+        if crate::desktop_player::window::separate_video(app) {
+            return; // the video has a monitor of its own: follow_tv rules
+        }
         if ACTIVE.load(Ordering::SeqCst) {
             show_window(app, shown);
         }
@@ -396,16 +510,24 @@ mod imp {
         }
     }
 
-    /// The video window's X id, making the window (hidden, desktop level, the primary monitor's size)
+    /// The video window's X id, making the window (hidden, desktop level, the player monitor's size)
     /// on the main thread the first time.
     fn window_xid(app: &AppHandle) -> Option<u64> {
-        let geo = crate::desktop_player::window::primary_geometry(app)?;
+        let geo = crate::desktop_player::window::video_geometry(app)?;
         let (tx, rx) = std::sync::mpsc::channel();
         let app2 = app.clone();
         app.run_on_main_thread(move || {
             let xid = WINDOW.with(|cell| {
                 let mut slot = cell.borrow_mut();
                 let win = slot.get_or_insert_with(|| {
+                    // A video mpv left by a Coucou that was restarted draws into a window that no longer exists and
+                    // never answers (the TV stays black): the new window gets a new mpv.
+                    let _ = std::process::Command::new("pkill")
+                        .args(["-9", "-f", "--", &format!("--input-ipc-server={}", crate::player::mpv::video_socket_path().display())])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
                     let w = gtk::Window::new(gtk::WindowType::Toplevel);
                     w.set_title("Coucou video");
                     w.set_type_hint(gtk::gdk::WindowTypeHint::Desktop);
@@ -444,8 +566,16 @@ mod imp {
             WINDOW.with(|cell| {
                 let Some(win) = cell.borrow().clone() else { return };
                 if shown {
+                    // the player's monitor may have changed since the window was made
+                    if let Some(geo) = crate::desktop_player::window::video_geometry(&app2) {
+                        win.move_(geo.x as i32, geo.y as i32);
+                        win.resize(geo.w as i32, geo.h as i32);
+                    }
                     win.show();
                     crate::desktop_player::window::raise(&app2);
+                    if crate::desktop_player::window::separate_video(&app2) {
+                        crate::desktop_player::window::show_tv(&app2);
+                    }
                     // GNOME places a window that maps above the desktop-level ones, and not always before the
                     // raise above lands: the player goes over the video again once it has settled (live, the
                     // video sat over the menu and the bar until the next restack).
@@ -454,11 +584,13 @@ mod imp {
                         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
                             if ACTIVE.load(Ordering::SeqCst) {
                                 crate::desktop_player::window::raise(&app3);
+                                crate::desktop_player::window::raise_tv(&app3);
                             }
                         });
                     }
                 } else {
                     win.hide();
+                    crate::desktop_player::window::hide_tv(&app2);
                 }
             });
         });
@@ -480,10 +612,24 @@ mod imp {
     pub async fn pause(_paused: bool) {}
     pub async fn sync(_position_s: f64) {}
     pub fn follow_desktop(_app: &tauri::AppHandle, _shown: bool) {}
+    pub fn follow_tv(_app: &tauri::AppHandle, _visible: bool) {}
+    pub async fn lyrics(_lines: Vec<super::TvLine>) {}
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lyrics_become_subtitles_that_last_until_the_next_line() {
+        let l = |t: f64, text: &str| TvLine { t, text: text.to_string() };
+        let out = srt(&[l(1000.0, "one"), l(4000.0, ""), l(9000.0, "two"), l(40000.0, "three")]);
+        assert_eq!(
+            out,
+            "1\n00:00:01,000 --> 00:00:04,000\none\n\n2\n00:00:09,000 --> 00:00:17,000\ntwo\n\n3\n00:00:40,000 --> 00:00:45,000\nthree\n\n"
+        );
+        assert_eq!(srt(&[]), "");
+        assert_eq!(srt_time(3_723_456), "01:02:03,456");
+    }
+
     use super::*;
 
     #[test]

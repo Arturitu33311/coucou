@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use super::{geometry_scales_to_logical, primary_monitor_rect, Geometry, MonitorInfo};
+use super::{geometry_scales_to_logical, primary_monitor_rect, video_monitor_rect, Geometry, MonitorInfo};
 
 pub const LABEL: &str = "desktop-player";
 
@@ -33,6 +33,45 @@ pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(LABEL)
 }
 
+/// The second window, on the monitor of a video that has one of its own (a TV): transparent, over the video, it
+/// shows only the animated lyrics (the same page, told apart by this label).
+pub const TV_LABEL: &str = "desktop-tv";
+
+fn tv_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window(TV_LABEL)
+}
+
+/// Shows the lyrics window over the video (made, hidden, the first time). Any thread.
+pub fn show_tv(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || linux::show_tv(&handle));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+}
+
+/// Hides the lyrics window. Any thread.
+pub fn hide_tv(app: &AppHandle) {
+    if let Some(win) = tv_window(app) {
+        let _ = app.run_on_main_thread(move || {
+            let _ = win.hide();
+        });
+    }
+}
+
+/// Puts the lyrics window back over the video. Any thread.
+pub fn raise_tv(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || linux::raise_tv(&handle));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+}
+
 /// Every monitor, the primary one marked (Tauri's list carries no such flag:
 /// it is matched against `primary_monitor` by place and size).
 fn monitors(app: &AppHandle) -> Vec<MonitorInfo> {
@@ -53,9 +92,47 @@ fn monitors(app: &AppHandle) -> Vec<MonitorInfo> {
         .collect()
 }
 
-/// The primary monitor's geometry, in logical pixels.
-pub fn primary_geometry(app: &AppHandle) -> Option<Geometry> {
+/// The primary monitor\'s geometry, in logical pixels: the player\'s interface lives there.
+pub fn player_geometry(app: &AppHandle) -> Option<Geometry> {
     primary_monitor_rect(&monitors(app)).map(|m| geometry_scales_to_logical(&m))
+}
+
+/// The monitor the song\'s video plays on, in logical pixels (see `video_monitor_rect`).
+pub fn video_geometry(app: &AppHandle) -> Option<Geometry> {
+    video_monitor_rect(&monitors(app)).map(|m| geometry_scales_to_logical(&m))
+}
+
+type Area = (i32, i32, u32, u32);
+
+/// The primary monitor\'s place in physical pixels (x, y, width, height), as X11 puts it: the windows on it decide
+/// whether the player\'s interface shows.
+pub fn player_rect(app: &AppHandle) -> Option<Area> {
+    primary_monitor_rect(&monitors(app)).map(|m| (m.x, m.y, m.w, m.h))
+}
+
+/// The video monitor\'s place in physical pixels: the windows on it decide whether the video shows.
+pub fn video_rect(app: &AppHandle) -> Option<Area> {
+    video_monitor_rect(&monitors(app)).map(|m| (m.x, m.y, m.w, m.h))
+}
+
+/// Whether the video plays on a monitor of its own (a TV) and not on the one with the player\'s interface.
+pub fn separate_video(app: &AppHandle) -> bool {
+    let all = monitors(app);
+    video_monitor_rect(&all) != primary_monitor_rect(&all)
+}
+
+/// Makes the player's page (hidden) without showing it: it asks for the song's video and feeds the TV, which must
+/// work with the laptop covered by windows. Any thread.
+pub fn prepare(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = linux::ensure(&handle);
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
 }
 
 /// Shows the window on the primary monitor, over the wallpaper; it is made
@@ -117,7 +194,7 @@ mod linux {
 
     use tauri::{AppHandle, LogicalPosition, LogicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-    use super::{announce, primary_geometry, window, LABEL};
+    use super::{announce, player_geometry, window, LABEL};
     use crate::platform;
 
     /// Set once making the window failed or the display is not X11: never tried again.
@@ -148,7 +225,7 @@ mod linux {
             crate::log::line("desktop player: not an X11 session, off");
             return None;
         }
-        let Some(geo) = primary_geometry(app) else {
+        let Some(geo) = player_geometry(app) else {
             // Not cached: the monitors may simply not be known yet.
             crate::log::line("desktop player: no monitor geometry yet, window not made");
             return None;
@@ -208,8 +285,8 @@ mod linux {
             }
             return;
         };
-        // The primary monitor may have changed since the window was made.
-        if let Some(geo) = primary_geometry(app) {
+        // The monitor may have changed since the window was made (a TV plugged in or out).
+        if let Some(geo) = player_geometry(app) {
             let _ = win.set_position(LogicalPosition::new(geo.x, geo.y));
             let _ = win.set_size(LogicalSize::new(geo.w, geo.h));
         }
@@ -220,6 +297,70 @@ mod linux {
         // Mapping raises it (prepare_desktop_player); shown already, this does.
         platform::raise_desktop_player(&win);
         announce(app, true);
+    }
+
+    fn ensure_tv(app: &AppHandle) -> Option<WebviewWindow> {
+        if let Some(win) = super::tv_window(app) {
+            return Some(win);
+        }
+        if UNAVAILABLE.load(Ordering::Relaxed) {
+            return None;
+        }
+        let geo = super::video_geometry(app)?;
+        let built = WebviewWindowBuilder::new(app, super::TV_LABEL, page_url(app))
+            .additional_browser_args(crate::BROWSER_ARGS)
+            .title("Coucou tv")
+            .position(geo.x, geo.y)
+            .inner_size(geo.w, geo.h)
+            .resizable(true)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(false)
+            .skip_taskbar(true)
+            .visible_on_all_workspaces(true)
+            .focused(false)
+            .focusable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .closable(false)
+            .disable_drag_drop_handler()
+            .visible(false)
+            .build();
+        match built {
+            Ok(win) if platform::prepare_desktop_player(&win) => {
+                crate::log::line(format!("desktop player: lyrics window {}x{} at {},{}", geo.w, geo.h, geo.x, geo.y));
+                Some(win)
+            }
+            Ok(win) => {
+                let _ = win.destroy();
+                None
+            }
+            Err(err) => {
+                crate::log::line(format!("desktop player lyrics window failed: {err}"));
+                None
+            }
+        }
+    }
+
+    pub fn show_tv(app: &AppHandle) {
+        let Some(win) = ensure_tv(app) else { return };
+        if let Some(geo) = super::video_geometry(app) {
+            let _ = win.set_position(LogicalPosition::new(geo.x, geo.y));
+            let _ = win.set_size(LogicalSize::new(geo.w, geo.h));
+            // the page is made for about 1920 logical pixels across: a 4K TV zooms it to keep its layout
+            let _ = win.set_zoom(if geo.w > 2560.0 { geo.w / 1920.0 } else { 1.0 });
+        }
+        if win.show().is_ok() {
+            platform::raise_desktop_player(&win);
+        }
+    }
+
+    pub fn raise_tv(app: &AppHandle) {
+        let Some(win) = super::tv_window(app) else { return };
+        if win.is_visible().unwrap_or(false) {
+            platform::raise_desktop_player(&win);
+        }
     }
 
     pub fn hide(app: &AppHandle) {

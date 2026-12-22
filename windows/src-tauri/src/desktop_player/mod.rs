@@ -39,6 +39,19 @@ pub fn primary_monitor_rect(monitors: &[MonitorInfo]) -> Option<MonitorInfo> {
         .copied()
 }
 
+/// Where the song\'s video goes: the biggest monitor that is not the primary one (a TV on HDMI), so the laptop screen
+/// keeps the player\'s interface and the rotating wallpapers; with no other monitor, the primary one, as always.
+/// None only without any monitor.
+pub fn video_monitor_rect(monitors: &[MonitorInfo]) -> Option<MonitorInfo> {
+    let primary = primary_monitor_rect(monitors)?;
+    monitors
+        .iter()
+        .filter(|m| **m != primary)
+        .max_by_key(|m| m.w as u64 * m.h as u64)
+        .copied()
+        .or(Some(primary))
+}
+
 /// Physical pixels to logical ones. A missing or nonsensical scale counts as 1.
 pub fn geometry_scales_to_logical(m: &MonitorInfo) -> Geometry {
     let scale = if m.scale.is_finite() && m.scale > 0.0 { m.scale } else { 1.0 };
@@ -60,10 +73,10 @@ pub fn desktop_player_allowed(session_type: &str, wayland_display: &str, gdk_is_
     gdk_is_x11 && !wayland
 }
 
-/// The primary monitor's geometry, in logical pixels.
+/// The player monitor's geometry, in logical pixels.
 #[tauri::command]
 pub fn desktop_player_geometry(app: tauri::AppHandle) -> Option<Geometry> {
-    window::primary_geometry(&app)
+    window::player_geometry(&app)
 }
 
 /// Whether the player's window is on screen now. The island pulls it at startup:
@@ -104,6 +117,16 @@ mod tests {
     fn primary_monitor_rect_falls_back_to_the_first() {
         let list = [mon(100, 50, 1280, 720, 1.0, false), mon(1380, 50, 1280, 720, 1.0, false)];
         assert_eq!(primary_monitor_rect(&list), Some(list[0]));
+    }
+
+    #[test]
+    fn the_video_goes_to_the_other_monitor_when_there_is_one() {
+        let laptop = mon(222, 2160, 1920, 1080, 1.0, true);
+        let tv = mon(0, 0, 3840, 2160, 1.0, false);
+        assert_eq!(video_monitor_rect(&[laptop, tv]), Some(tv));
+        assert_eq!(video_monitor_rect(&[tv, laptop]), Some(tv));
+        assert_eq!(video_monitor_rect(&[laptop]), Some(laptop));
+        assert_eq!(video_monitor_rect(&[]), None);
     }
 
     #[test]

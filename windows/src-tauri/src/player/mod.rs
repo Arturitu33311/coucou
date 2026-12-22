@@ -18,6 +18,8 @@ pub mod spotify_device;
 pub mod videod;
 mod awake;
 #[cfg(target_os = "linux")]
+mod warm;
+#[cfg(target_os = "linux")]
 mod jinx_dj;
 pub mod ytmusic;
 
@@ -321,6 +323,10 @@ fn queue_after(seq: u64, first: String, rest: Option<Vec<Item>>) {
             if !current() {
                 return false;
             }
+            // the two after the one playing: play and skip do not wait for their stream
+            if let Ok(p) = usize::try_from(pos) {
+                warm::ahead(next.iter().skip(p).take(2).map(|i| i.id.clone()).collect(), current);
+            }
             if let Some(item) = usize::try_from(pos).ok().and_then(|p| p.checked_sub(1)).and_then(|i| next.get(i)) {
                 remember(item.clone());
             }
@@ -361,6 +367,15 @@ fn dj_item() -> Item {
     }
 }
 
+/// The top song of a search is the likeliest tap; only the latest search's is worth looking up.
+#[cfg(target_os = "linux")]
+fn warm_first(items: &[Item]) {
+    static SEARCH: AtomicU64 = AtomicU64::new(0);
+    let Some(first) = items.iter().find(|i| i.source == Source::Ytmusic && i.kind == Kind::Track) else { return };
+    let mine = SEARCH.fetch_add(1, Ordering::SeqCst) + 1;
+    warm::ahead(vec![first.id.clone()], move || SEARCH.load(Ordering::SeqCst) == mine);
+}
+
 #[tauri::command]
 pub async fn player_search(source: String, query: String, offset: u32, seq: u32) -> Result<SearchResult, String> {
     let which = wanted(&source)?;
@@ -374,6 +389,8 @@ pub async fn player_search(source: String, query: String, offset: u32, seq: u32)
     let yt_asked = which == Wanted::Ytmusic || (which == Wanted::Both && cfg!(target_os = "linux"));
     let ytmusic = (yt_asked && offset == 0).then(|| yt_search(q));
     let (items, errors) = combine(spotify, ytmusic).await;
+    #[cfg(target_os = "linux")]
+    warm_first(&items);
     Ok(SearchResult { seq, items, errors })
 }
 

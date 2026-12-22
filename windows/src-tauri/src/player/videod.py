@@ -24,6 +24,7 @@ HOME = os.path.expanduser("~")
 YTDLP_ZIP = os.path.join(HOME, ".local/bin/yt-dlp")
 YTDLP_CONF = os.path.join(HOME, ".config/coucou/yt-dlp.conf")
 CACHE_FILE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "coucou", "videos.json")
+ASK_GAP_S = 1.0  # seconds between two yt-dlp requests to YouTube
 VIDEO_FORMAT = "bestvideo[height<=?720][vcodec^=avc1]/bestvideo[height<=?720]/best[height<=?720]"
 
 # Words that mark another cut of the song: live takes, remixes... (excluded). A word in the song's own title (a
@@ -33,6 +34,9 @@ NOT_THE_VIDEO = [
     "slowed", "reverb", "sped up", "nightcore", "extended", "loop", "hour", "instrumental", "tutorial", "reaction",
     "mashup", "remix", "version", "mix", "edit", "fanmade", "amv", "clean", "bass boosted", "parody", "parodia",
     "teaser", "trailer", "behind the scenes", "performance", "session",
+    # fans' recreations and gameplay are not the video
+    "roblox", "minecraft", "fortnite", "gta", "sims", "gameplay", "recreation", "recreacion", "recreate", "recreated",
+    "fan", "fans", "fan made", "animation", "animated", "dance", "dance cover", "tiktok", "shorts", "short", "edit audio",
 ]
 # A lyric video already carries the words on screen (the page then hides its own lyrics): the channel's real video
 # is preferred, a lyric one stands in when it is all there is.
@@ -47,7 +51,7 @@ OFFICIAL_EDITS = ["radio edit", "official version", "version oficial"]
 OFFICIAL = "MUSIC_VIDEO_TYPE_OMV"
 # Audio-only stills, covers and visualizers: also last resort.
 WEAK_WORDS = ["audio", "cover", "visualizer", "visualiser"]
-PICKS_VERSION = "v5|"  # cache key prefix: a change of the scoring drops what older versions remembered
+PICKS_VERSION = "v7|"  # cache key prefix: a change of the scoring drops what older versions remembered
 SAME_LENGTH_S = 5      # this close to the song's length: same timeline, offset 0
 MAX_INTRO_S = 120      # a longer official video is lined up by its audio, up to this much extra
 MIN_CORR = 0.40        # the alignment's band correlation must reach this (true pairs 0.59-0.99, other songs <= 0.25)
@@ -150,7 +154,8 @@ def candidates(results, title, artists, length_s, loose=False):
         cut = rt
         for phrase in OFFICIAL_EDITS if official else []:
             cut = cut.replace(phrase, "")
-        if any(has_words(w, cut) and not has_words(w, own) for w in NOT_THE_VIDEO):
+        chan = norm(" ".join(a.get("name") or "" for a in r.get("artists") or []))
+        if any((has_words(w, cut) or has_words(w, chan)) and not has_words(w, own) for w in NOT_THE_VIDEO):
             continue
         # someone else's upload (fanmade, "letra" channels) never stands in: only the artist named in an
         # official video's title counts on the loose pass
@@ -545,6 +550,7 @@ class Resolver:
                          noprogress=True, logger=_Quiet())
         self.ytm = YTMusic()
         self.lock = threading.Lock()
+        self.gate, self.last_ask = threading.Lock(), 0.0
         self.cache = {"picks": {}, "urls": {}}
         try:
             with open(CACHE_FILE) as f:
@@ -565,8 +571,23 @@ class Resolver:
             pass
 
     def extract(self, video_id, fmt):
-        with self.yt_dlp.YoutubeDL(dict(self.opts, format=fmt)) as y:
-            return y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+        # YouTube answers "Sign in to confirm you are not a bot" in bursts, then lets the same request through a
+        # moment later: yt-dlp prints the error and hands back None, so it is asked again a little later.
+        for wait in (1.5, 3.0, 3.0, 4.0, 4.0, 5.0, None):  # each try gets through about 4 in 10: seven make it about 97 %
+            # one request at a time, a little apart: the current video, the next one's and the offset check asked
+            # together are what sets the bot check off
+            with self.gate:
+                time.sleep(max(0.0, self.last_ask + ASK_GAP_S - time.monotonic()))
+                try:
+                    with self.yt_dlp.YoutubeDL(dict(self.opts, format=fmt)) as y:
+                        info = y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+                finally:
+                    self.last_ask = time.monotonic()
+            if info:
+                return info
+            if wait:
+                time.sleep(wait)
+        raise RuntimeError("red: YouTube did not give the stream (bot check?)")
 
     def stream(self, video_id):
         """The picture stream's URL, from the cache while it has not expired."""
@@ -639,23 +660,28 @@ class Resolver:
         if early:
             return early, "ok"
         found, reason, cands = None, "sin_resultados", []
-        # the title as it is, then a clean query (no "(Official Video)" or other suffix) with a wider tolerance, then
-        # the words the other way round: YouTube Music does not always bring the official video the first time
+        # the title as it is, then a clean query (no "(Official Video)" or other suffix), then the words the other
+        # way round: YouTube Music does not always bring the official video the first time, and a song can have
+        # several official uploads (the clip, a lyric cut), each query showing only some. All results are pooled
+        # and scored together, so the most watched official video wins whichever query brought it.
         first = artists[0] if artists else ""
-        for query, loose in ((" ".join([first, title]), False), (clean_query(title, artists), True),
-                             (" ".join([title, first]), True)):
+        pool = {}
+        for query in (" ".join([first, title]), clean_query(title, artists), " ".join([title, first])):
             results = self.search(query)
             if results:
                 reason = "sin_candidatos"
-            got = candidates(results, title, artists, length, loose)
-            official = bool(got) and got[0][1].get("videoType") == OFFICIAL
-            # an upload found on the first pass is kept only if the second brings no official video
-            if got and (official or not cands):
-                cands = got
-            if official:
-                break
-            print(json.dumps({"log": f"pick {title}: {len(results)} results, none fits ({'loose' if loose else 'strict'})"}),
-                  file=sys.stderr, flush=True)
+            for r in results:
+                if r.get("videoId"):
+                    pool.setdefault(r["videoId"], r)
+        results = list(pool.values())
+        cands = candidates(results, title, artists, length, False)
+        if not any(r.get("videoType") == OFFICIAL for _, r in cands):
+            # an upload found on the strict pass is kept only if the wider one brings no official video
+            wide = candidates(results, title, artists, length, True)
+            if wide and (any(r.get("videoType") == OFFICIAL for _, r in wide) or not cands):
+                cands = wide
+        if not cands:
+            print(json.dumps({"log": f"pick {title}: {len(results)} results, none fits"}), file=sys.stderr, flush=True)
         if not cands:
             return None, reason
         remember = True  # a stand-in after a failed download is not remembered (below)
