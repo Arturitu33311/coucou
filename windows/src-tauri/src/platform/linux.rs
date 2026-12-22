@@ -589,6 +589,7 @@ mod layer {
     use gtk::ffi::GtkWindow;
     use std::os::raw::{c_char, c_int};
 
+    pub const LAYER_BACKGROUND: c_int = 0;
     pub const LAYER_TOP: c_int = 2;
     pub const LAYER_OVERLAY: c_int = 3;
     pub const EDGE_LEFT: c_int = 0;
@@ -1453,6 +1454,9 @@ fn apply_rects(gw: &impl IsA<gtk::Widget>, rects: &[(f64, f64, f64, f64)]) {
 /// (prefer_x11_on_gnome forces that on GNOME). Main thread.
 pub fn desktop_player_supported() -> bool {
     use gtk::glib::prelude::ObjectExt;
+    if desktop_player_layer() {
+        return true;
+    }
     let gdk_is_x11 = gtk::gdk::Display::default()
         .map(|d| d.type_().name().contains("X11"))
         .unwrap_or(false);
@@ -1464,9 +1468,43 @@ pub fn desktop_player_supported() -> bool {
     )
 }
 
+/// True once the desktop player's window is a layer-shell surface (COSMIC, wlroots compositors).
+static PLAYER_LAYER: AtomicBool = AtomicBool::new(false);
+
+/// A Wayland session whose compositor has layer-shell and is not Plasma (Plasma uses its KWin script instead,
+/// desktop_player/kwin.rs): the desktop player is a Background-layer surface there, under every window by
+/// construction. Main thread.
+pub fn desktop_player_layer() -> bool {
+    use gtk::glib::prelude::ObjectExt;
+    let wayland = gtk::gdk::Display::default().map(|d| d.type_().name().contains("Wayland")).unwrap_or(false);
+    let kde = crate::desktop_player::kwin::applies("wayland", &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default());
+    wayland && !kde && layer_shell_wanted() && unsafe { layer::gtk_layer_is_supported() } != 0
+}
+
 /// Sets the desktop player's window up before it is ever shown. Main thread.
 pub fn prepare_desktop_player(win: &WebviewWindow) -> bool {
     let Ok(gw) = win.gtk_window() else { return false };
+    if desktop_player_layer() {
+        if gw.is_realized() {
+            return false; // a layer surface cannot be made from a window the compositor already knows
+        }
+        gw.set_titlebar(None::<&gtk::Widget>);
+        let ptr = gtk_window_ptr(&gw);
+        unsafe {
+            layer::gtk_layer_init_for_window(ptr);
+            layer::gtk_layer_set_namespace(ptr, c"coucou-desktop".as_ptr());
+            layer::gtk_layer_set_layer(ptr, layer::LAYER_BACKGROUND);
+            for edge in [layer::EDGE_LEFT, layer::EDGE_RIGHT, layer::EDGE_TOP, layer::EDGE_BOTTOM] {
+                layer::gtk_layer_set_anchor(ptr, edge, 1);
+            }
+            layer::gtk_layer_set_exclusive_zone(ptr, -1);
+            layer::gtk_layer_set_keyboard_mode(ptr, layer::KEYBOARD_NONE);
+        }
+        gw.set_accept_focus(false);
+        PLAYER_LAYER.store(true, Ordering::Relaxed);
+        crate::log::line("desktop player: Background layer surface");
+        return true;
+    }
     // Plasma on Wayland: no window type to set; a KWin script keeps it below (desktop_player/kwin.rs).
     use gtk::glib::prelude::ObjectExt;
     let gdk_is_x11 = gtk::gdk::Display::default().map(|d| d.type_().name().contains("X11")).unwrap_or(false);
@@ -1540,6 +1578,11 @@ fn raise_x11(gw: &impl IsA<gtk::Widget>) {
 /// to give back afterwards: the desktop is only shown when no window is. Main thread.
 pub fn set_desktop_player_keyboard(win: &WebviewWindow, on: bool) {
     let Ok(gw) = win.gtk_window() else { return };
+    if PLAYER_LAYER.load(Ordering::Relaxed) {
+        let mode = if on { layer::KEYBOARD_ON_DEMAND } else { layer::KEYBOARD_NONE };
+        unsafe { layer::gtk_layer_set_keyboard_mode(gtk_window_ptr(&gw), mode) };
+        return;
+    }
     gw.set_accept_focus(on);
     if on {
         request_x11_keyboard(&gw);

@@ -215,6 +215,20 @@ pub fn start(app: tauri::AppHandle) {
             super::kwin::start(geo, vgeo, move |v| linux::publish(&app, v));
             return;
         }
+        // Layer-shell compositors (COSMIC, wlroots): the player is a Background surface, under every window by
+        // construction, and no client can list the others' windows: it is simply always shown.
+        if wayland {
+            let _ = std::thread::Builder::new().name("desktop-layer".into()).spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                let app2 = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if crate::platform::desktop_player_layer() {
+                        linux::publish(&app2, true);
+                    }
+                });
+            });
+            return;
+        }
         if wayland || std::env::var_os("DISPLAY").is_none() {
             return;
         }

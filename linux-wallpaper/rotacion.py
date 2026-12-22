@@ -603,6 +603,89 @@ def script_kwin(pid, x, y, ancho, alto):
 """ % (pid, x, y, ancho, alto)
 
 
+BUS_CUBIERTA = "fr.louisraille.CoucouFondo"
+_W = {"cubierto": False}
+
+
+def script_cubierta(x, y, ancho, alto, umbral=0.85, paso=40):
+    """Script de KWin que avisa (`Cubierto(bool)`) cuando las ventanas normales de otros tapan >= `umbral` del monitor,
+    con el mismo muestreo en rejilla que `cubre`. Solo números nuestros."""
+    x, y, ancho, alto, paso = (int(v) for v in (x, y, ancho, alto, paso))
+    umbral = float(umbral)
+    return """(function () {
+    var X = %d, Y = %d, W = %d, H = %d, STEP = %d, LIMIT = %r;
+    var plasma6 = typeof workspace.windowList === "function";
+    var last = null;
+    function all() { return plasma6 ? workspace.windowList() : workspace.clientList(); }
+    function here(w) {
+        if (plasma6) return w.desktops.length === 0 || w.desktops.indexOf(workspace.currentDesktop) >= 0;
+        return w.onAllDesktops || w.desktop === workspace.currentDesktop;
+    }
+    function ours(w) {
+        return w.resourceClass === "coucou-fondo" || w.resourceClass === "coucou-video" ||
+               w.resourceClass === "linux-wallpaperengine" || w.caption === "Coucou desktop";
+    }
+    function report() {
+        var rects = [], l = all();
+        for (var i = 0; i < l.length; i++) {
+            var w = l[i];
+            if (w.normalWindow && !w.minimized && !w.skipTaskbar && !ours(w) && here(w)) rects.push(w.frameGeometry);
+        }
+        var total = 0, covered = 0;
+        for (var y = Y + STEP / 2; y < Y + H; y += STEP) {
+            for (var x = X + STEP / 2; x < X + W; x += STEP) {
+                total++;
+                for (var j = 0; j < rects.length; j++) {
+                    var r = rects[j];
+                    if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) { covered++; break; }
+                }
+            }
+        }
+        var now = total > 0 && covered / total >= LIMIT;
+        if (now !== last) { last = now; callDBus("%s", "/", "%s", "Cubierto", now); }
+    }
+    function watch(w) {
+        try { w.minimizedChanged.connect(report); } catch (e) {}
+        try { w.frameGeometryChanged.connect(report); } catch (e) {}
+        try { (w.desktopsChanged || w.desktopChanged).connect(report); } catch (e) {}
+    }
+    var l = all();
+    for (var i = 0; i < l.length; i++) watch(l[i]);
+    function on(names, fn) {
+        for (var i = 0; i < names.length; i++) if (workspace[names[i]]) { workspace[names[i]].connect(fn); return; }
+    }
+    on(["windowAdded", "clientAdded"], function (w) { watch(w); report(); });
+    on(["windowRemoved", "clientRemoved", "windowActivated", "clientActivated", "currentDesktopChanged"], report);
+    report();
+})();
+""" % (x, y, ancho, alto, paso, umbral, BUS_CUBIERTA, BUS_CUBIERTA)
+
+
+def escuchar_cubierta():
+    """Dueño de BUS_CUBIERTA en el bus de sesión: guarda lo que KWin avisa en `_W["cubierto"]`. Necesita PyGObject
+    (python3-gi); sin él devuelve False y el fondo no se congela. Hilo propio con su GLib.MainLoop."""
+    try:
+        import threading
+        from gi.repository import Gio, GLib
+    except Exception as e:
+        log("sin PyGObject, el fondo no se congela al taparse: %s" % e)
+        return False
+    xml = ('<node><interface name="%s"><method name="Cubierto"><arg type="b" direction="in" name="v"/>'
+           '</method></interface></node>' % BUS_CUBIERTA)
+    info = Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0]
+
+    def llamada(conexion, remitente, ruta, interfaz, metodo, params, invocacion):
+        _W["cubierto"] = bool(params.unpack()[0])
+        invocacion.return_value(None)
+
+    def al_bus(conexion, nombre):
+        conexion.register_object("/", info, llamada, None, None)
+
+    Gio.bus_own_name(Gio.BusType.SESSION, BUS_CUBIERTA, Gio.BusNameOwnerFlags.NONE, al_bus, None, None)
+    threading.Thread(target=GLib.MainLoop().run, daemon=True).start()
+    return True
+
+
 def cargar_kwin(nombre, texto):
     """Carga y ejecuta un script en KWin por D-Bus (gdbus). Devuelve True si KWin lo aceptó."""
     ruta = RUN / ("%s.js" % nombre)
@@ -648,6 +731,11 @@ def servicio():
     s, proceso, actual, rotos, forzado = Estado(), None, None, set(), False
     congelado, tapa_seguidas = False, 0
     log("en marcha")
+    cubierta = False
+    if en_wayland():
+        ancho, alto = (int(v) for v in pantalla())
+        ox, oy = (int(v) for v in origen())
+        cubierta = escuchar_cubierta() and cargar_kwin("coucou-fondo-cubierta", script_cubierta(ox, oy, ancho, alto))
     try:
         while True:
             cfg = leer_config()
@@ -691,7 +779,8 @@ def servicio():
             if proceso is not None and proceso.poll() is None:
                 ancho, alto = (int(v) for v in pantalla())
                 ox, oy = (int(v) for v in origen())
-                tapa = cubre(rects_visibles({getattr(proceso, "ventana", 0)}), ancho, alto, ox=ox, oy=oy)
+                tapa = _W["cubierto"] if cubierta else cubre(
+                    rects_visibles({getattr(proceso, "ventana", 0)}), ancho, alto, ox=ox, oy=oy)
             if accion == "mostrar" and proceso is not None and pedido is None and tapa:
                 accion, s.puesto = None, ahora - cfg["rotate_minutes"] * 60
             tapa_seguidas = tapa_seguidas + 1 if tapa else 0
@@ -732,6 +821,8 @@ def servicio():
     finally:
         anotar(None)
         parar(proceso)
+        if cubierta:
+            descargar_kwin("coucou-fondo-cubierta")
 
 
 def main(argv):

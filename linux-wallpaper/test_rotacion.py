@@ -24,6 +24,39 @@ class Sesion(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.script_kwin("1; evil()", 0, 0, 1, 1)
 
+    def test_el_script_de_cubierta_lleva_solo_numeros_y_nuestros_nombres(self):
+        t = r.script_cubierta(-1920, 0, 1920, 1080)
+        self.assertIn("var X = -1920, Y = 0, W = 1920, H = 1080, STEP = 40, LIMIT = 0.85;", t)
+        self.assertIn('callDBus("fr.louisraille.CoucouFondo", "/", "fr.louisraille.CoucouFondo", "Cubierto", now)', t)
+        with self.assertRaises(ValueError):
+            r.script_cubierta("1; x()", 0, 1, 1)
+
+    def test_kwin_avisa_por_dbus_y_python_lo_recoge(self):
+        import shutil, subprocess, sys, textwrap
+        if not shutil.which("dbus-run-session"):
+            self.skipTest("sin dbus-run-session")
+        try:
+            import gi  # noqa: F401
+        except ImportError:
+            self.skipTest("sin PyGObject")
+        prueba = textwrap.dedent("""
+            import sys, time, subprocess
+            sys.path.insert(0, %r)
+            import rotacion as r
+            assert r.escuchar_cubierta()
+            time.sleep(1)
+            from gi.repository import Gio, GLib
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+            for v in (True, False, True):
+                bus.call_sync(r.BUS_CUBIERTA, "/", r.BUS_CUBIERTA, "Cubierto", GLib.Variant("(b)", (v,)),
+                              None, Gio.DBusCallFlags.NONE, 2000)
+                assert r._W["cubierto"] == v, (v, r._W)
+            print("ok")
+        """ % str(Path(r.__file__).parent))
+        out = subprocess.run(["dbus-run-session", "--", sys.executable, "-c", prueba],
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.stdout.strip().splitlines()[-1:], ["ok"], out.stdout + out.stderr)
+
     def test_sin_wayland_nada_cambia_y_con_wayland_no_hay_rectangulos(self):
         with unittest.mock.patch.object(r, "en_wayland", return_value=True):
             self.assertEqual(r.rects_visibles(set()), [])
