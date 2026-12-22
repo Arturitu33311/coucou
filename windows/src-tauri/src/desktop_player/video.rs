@@ -121,9 +121,24 @@ fn store(a: &AtomicU64, v: f64) {
     a.store(v.to_bits(), Ordering::SeqCst)
 }
 
+/// The song's position reaches this PC late when it plays on the phone (Mochi uses the phone's own clock): the
+/// video runs this many seconds ahead of the position it is told. 1 s by default; `~/.config/coucou/video-trim-ms`
+/// (milliseconds, negative to delay the video) is read each time, so it can be tuned without a rebuild.
+fn trim_s() -> f64 {
+    if cfg!(test) {
+        return 0.0;
+    }
+    let path = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/coucou/video-trim-ms");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| t.trim().parse::<f64>().ok())
+        .map(|ms| (ms / 1000.0).clamp(-10.0, 10.0))
+        .unwrap_or(1.0)
+}
+
 /// Where the video should be for the song at `song_s`, given the video's intro.
 pub fn video_time_for(song_s: f64, offset_s: f64) -> f64 {
-    (song_s + offset_s).max(0.0)
+    (song_s + offset_s + trim_s()).max(0.0)
 }
 
 /// The smoothed drift after a new reading `d` (NaN `prev`: the first one counts alone).

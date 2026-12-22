@@ -34,6 +34,9 @@ NOT_THE_VIDEO = [
     "slowed", "reverb", "sped up", "nightcore", "extended", "loop", "hour", "instrumental", "tutorial", "reaction",
     "mashup", "remix", "version", "mix", "edit", "fanmade", "amv", "clean", "bass boosted", "parody", "parodia",
     "teaser", "trailer", "behind the scenes", "performance", "session",
+    # fans' recreations and gameplay are not the video
+    "roblox", "minecraft", "fortnite", "gta", "sims", "gameplay", "recreation", "recreacion", "recreate", "recreated",
+    "fan", "fans", "fan made", "animation", "animated", "dance", "dance cover", "tiktok", "shorts", "short", "edit audio",
 ]
 # A lyric video already carries the words on screen (the page then hides its own lyrics): the channel's real video
 # is preferred, a lyric one stands in when it is all there is.
@@ -48,7 +51,7 @@ OFFICIAL_EDITS = ["radio edit", "official version", "version oficial"]
 OFFICIAL = "MUSIC_VIDEO_TYPE_OMV"
 # Audio-only stills, covers and visualizers: also last resort.
 WEAK_WORDS = ["audio", "cover", "visualizer", "visualiser"]
-PICKS_VERSION = "v5|"  # cache key prefix: a change of the scoring drops what older versions remembered
+PICKS_VERSION = "v6|"  # cache key prefix: a change of the scoring drops what older versions remembered
 SAME_LENGTH_S = 5      # this close to the song's length: same timeline, offset 0
 MAX_INTRO_S = 120      # a longer official video is lined up by its audio, up to this much extra
 MIN_CORR = 0.40        # the alignment's band correlation must reach this (true pairs 0.59-0.99, other songs <= 0.25)
@@ -151,7 +154,8 @@ def candidates(results, title, artists, length_s, loose=False):
         cut = rt
         for phrase in OFFICIAL_EDITS if official else []:
             cut = cut.replace(phrase, "")
-        if any(has_words(w, cut) and not has_words(w, own) for w in NOT_THE_VIDEO):
+        chan = norm(" ".join(a.get("name") or "" for a in r.get("artists") or []))
+        if any((has_words(w, cut) or has_words(w, chan)) and not has_words(w, own) for w in NOT_THE_VIDEO):
             continue
         # someone else's upload (fanmade, "letra" channels) never stands in: only the artist named in an
         # official video's title counts on the loose pass
