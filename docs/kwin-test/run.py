@@ -87,11 +87,11 @@ print(dump())
 load("coucou-fondo-cubierta", r.script_cubierta(0, 0, 1280, 720))
 time.sleep(1)
 print("cubierto sin ventanas:", r._W["cubierto"])
-shm = subprocess.Popen(["weston-simple-shm"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+shm = subprocess.Popen(["mpv", "--no-config", "--no-audio", "--idle=yes", "--force-window=yes", "--keep-open=yes", "--wayland-app-id=grande", "--title=grande"],
+                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(3)
-# agrandar la ventana normal a todo el monitor con un script
-load("grande", """(function(){var l=workspace.windowList();for(var i=0;i<l.length;i++){var w=l[i];
- if(w.resourceClass.indexOf('simple')>=0||w.caption.indexOf('simple')>=0){w.frameGeometry={x:0,y:0,width:1280,height:720};}}})();""")
+load("grande", """(function(){var l=workspace.windowList?workspace.windowList():workspace.clientList();for(var i=0;i<l.length;i++){var w=l[i];
+ if(w.resourceClass==='grande'){w.frameGeometry={x:0,y:0,width:1280,height:720};}}})();""")
 time.sleep(2)
 print("cubierto con ventana grande:", r._W["cubierto"])
 shm.terminate(); time.sleep(2)

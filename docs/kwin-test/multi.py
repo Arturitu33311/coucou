@@ -25,15 +25,15 @@ print("sin ventanas:", events[-1:])
 shm = subprocess.Popen(["weston-simple-shm"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(3)
 print("ventana en el monitor 1 (mitad de ella dentro):", events[-1:])
-r.cargar_kwin("mover", """(function(){var l=workspace.windowList();for(var i=0;i<l.length;i++){var w=l[i];
+r.cargar_kwin("mover", """(function(){var l=workspace.windowList?workspace.windowList():workspace.clientList();for(var i=0;i<l.length;i++){var w=l[i];
  if(w.resourceClass.indexOf('simple')>=0){w.frameGeometry={x:1400,y:100,width:250,height:250};}}})();""")
 time.sleep(2)
 print("ventana movida al monitor 2:", events[-1:])
-r.cargar_kwin("mover2", """(function(){var l=workspace.windowList();for(var i=0;i<l.length;i++){var w=l[i];
+r.cargar_kwin("mover2", """(function(){var l=workspace.windowList?workspace.windowList():workspace.clientList();for(var i=0;i<l.length;i++){var w=l[i];
  if(w.resourceClass.indexOf('simple')>=0){w.frameGeometry={x:1250,y:100,width:250,height:250};}}})();""")
 time.sleep(2)
 print("ventana a caballo (30 px dentro de 250 = 12 %, menos de un cuarto (debe quedar visible=True)):", events[-1:])
-r.cargar_kwin("mover3", """(function(){var l=workspace.windowList();for(var i=0;i<l.length;i++){var w=l[i];
+r.cargar_kwin("mover3", """(function(){var l=workspace.windowList?workspace.windowList():workspace.clientList();for(var i=0;i<l.length;i++){var w=l[i];
  if(w.resourceClass.indexOf('simple')>=0){w.frameGeometry={x:1200,y:100,width:250,height:250};}}})();""")
 time.sleep(2)
 print("ventana a caballo (80 px dentro de 250 = 32 %, mas de un cuarto (debe ocultar=False)):", events[-1:])
