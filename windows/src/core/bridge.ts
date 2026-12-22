@@ -375,6 +375,8 @@ export const Bridge = {
   desktopHasWallpaper: () => call<boolean | null>("desktop_has_wallpaper").then((v) => v === true),
   desktopImmersive: (on: boolean) => call<void>("desktop_immersive", { on }),
   desktopWallpaperFromFrame: () => call<{ ok: boolean; reason: string }>("desktop_wallpaper_from_frame"),
+  /** Whether the video on screen draws the words itself (the TV's lyrics window asks when it opens). */
+  desktopVideoDrawn: () => call<boolean>("desktop_video_drawn"),
   desktopVideoPause: (paused: boolean) => call<void>("desktop_video_pause", { paused }),
   /** The song is at `positionS`: the video catches up if it drifted. */
   desktopVideoSync: (positionS: number) => call<void>("desktop_video_sync", { positionS }),

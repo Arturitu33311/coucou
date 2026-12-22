@@ -67,6 +67,15 @@ pub fn srt(lines: &[TvLine]) -> String {
     out
 }
 
+/// Whether the video on screen draws the words itself: the TV's lyrics window asks when it opens (the event
+/// `desktop-tv-drawn` may have gone out before the window existed).
+static DRAWN: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+pub fn desktop_video_drawn() -> bool {
+    DRAWN.load(Ordering::SeqCst)
+}
+
 /// The page sends the song\'s lyrics for a video on another monitor: they become its subtitles (empty: none).
 #[tauri::command]
 pub async fn desktop_video_lyrics(lines: Vec<TvLine>) {
@@ -254,6 +263,7 @@ mod imp {
         // The old song's video goes at once: the page's scene stands in until the new one plays.
         ACTIVE.store(false, Ordering::SeqCst);
         show_window(&app, false);
+        DRAWN.store(false, Ordering::SeqCst);
         let _ = app.emit("desktop-tv-drawn", false);
         if title.trim().is_empty() {
             mpv::video_stop().await;
@@ -353,6 +363,7 @@ mod imp {
                     if lyrics && !video.lyrics { "si" } else { "no" }
                 ));
                 let separate = crate::desktop_player::window::separate_video(&app);
+                DRAWN.store(lyrics, Ordering::SeqCst);
                 let _ = app.emit("desktop-tv-drawn", lyrics);
                 tauri::async_runtime::spawn(watch(app, seq));
                 Shown { shown: true, lyrics, separate }

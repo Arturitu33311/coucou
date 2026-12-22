@@ -752,6 +752,7 @@ async function main() {
   if (TV) {
     document.documentElement.classList.add("tv");
     root.classList.add("immersive");
+    void Bridge.desktopVideoDrawn().then((on) => setVideoLyrics(on === true, ""));
   }
   const boot = await Bridge.boot();
   setLanguage(resolveLanguage(boot?.settings.language, systemLanguages()));
