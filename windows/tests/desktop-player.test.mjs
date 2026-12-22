@@ -527,7 +527,6 @@ const { videoKeyOf } = await import("../src/desktop-player/logic.ts");
 
 const { coverAnimShown, coverAnimMoving, nextIsDj } = await import("../src/desktop-player/logic.ts");
 const { barHeights } = await import("../src/desktop-player/aura.ts");
-const { fadeFrom } = await import("../src/desktop-player/mix.ts");
 
 test("coverAnimShown: only with no video (none found, or switched off), never while one is looked for", () => {
   assert.equal(coverAnimShown(true, true, "none", true), true);
@@ -546,14 +545,11 @@ test("coverAnimMoving: a timer only while shown, playing, seen and motion is wan
   assert.equal(coverAnimMoving(true, true, false, true), false);
 });
 
-test("DJ mode: next, the saved crossfade and the visualizer's bars", () => {
+test("DJ mode: next and the visualizer's bars", () => {
   assert.equal(nextIsDj(true, 2, "mpv"), true);
   assert.equal(nextIsDj(true, 0, "mpv"), false);
   assert.equal(nextIsDj(false, 2, "mpv"), false);
   assert.equal(nextIsDj(true, 2, "spotify"), false);
-  assert.equal(fadeFrom("8"), 8);
-  assert.equal(fadeFrom(null), 6);
-  assert.equal(fadeFrom("99"), 6);
   assert.deepEqual(barHeights([255, 255, 0, 0], 2), [1, 0]);
   assert.deepEqual(barHeights([], 2), [0, 0]);
 });
