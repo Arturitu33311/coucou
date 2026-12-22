@@ -69,7 +69,7 @@ abstract class VideoWallpaperBase(private val kind: String) : WallpaperService()
             override fun onReceive(c: Context, i: android.content.Intent) {
                 when (i.action) {
                     android.content.Intent.ACTION_SCREEN_OFF -> { forceNext = true; stopVideo() }
-                    android.content.Intent.ACTION_SCREEN_ON -> if (surfaceOk) show()
+                    android.content.Intent.ACTION_SCREEN_ON -> if (surfaceOk && gl == null && mp == null && stillFile === NONE) show()   // the event can come late: do not restart what is already on
                 }
             }
         }
@@ -174,6 +174,7 @@ abstract class VideoWallpaperBase(private val kind: String) : WallpaperService()
             if (bag.isEmpty()) { bag.addAll(ids.shuffled()); if (bag.size > 1 && bag.last() == last) bag.reverse() }
             val next = bag.removeAt(bag.size - 1)
             lastId[kind] = next; lastAt[kind] = now
+            if (kind == "lock") getSharedPreferences("coucou_phone", Context.MODE_PRIVATE).edit().putString("bn_id", next).apply()   // the home screen shows the same picture
             return next
         }
     }
@@ -203,15 +204,15 @@ internal class ClockArt(ctx: Context, private val sw: Int, private val sh: Int) 
     val x = 0f
     val y = sh * 0.075f
     private val bw = sw
-    private val bh = (sw * 0.52f).toInt()
+    private val bh = (sw * 0.66f).toInt()
     private var bmp: Bitmap? = null
     private var key = -1
     private val timeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL); textSize = sw * 0.24f; color = Color.WHITE
+        typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); textSize = sw * 0.34f; color = Color.WHITE
     }
-    private val timeO = Paint(timeP).apply { style = Paint.Style.STROKE; strokeWidth = sw * 0.012f; color = Color.argb(150, 0, 0, 0); strokeJoin = Paint.Join.ROUND }
+    private val timeO = Paint(timeP).apply { style = Paint.Style.STROKE; strokeWidth = sw * 0.016f; color = Color.argb(150, 0, 0, 0); strokeJoin = Paint.Join.ROUND }
     private val dateP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); textSize = sw * 0.052f; color = Color.WHITE; letterSpacing = 0.12f
+        typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); textSize = sw * 0.06f; color = Color.WHITE; letterSpacing = 0.12f
     }
     private val dateO = Paint(dateP).apply { style = Paint.Style.STROKE; strokeWidth = sw * 0.007f; color = Color.argb(150, 0, 0, 0) }
     private val tf = SimpleDateFormat("h:mm", Locale.US)
@@ -231,9 +232,9 @@ internal class ClockArt(ctx: Context, private val sw: Int, private val sh: Int) 
             val t = tf.format(now)
             val d = df.format(now).uppercase(Locale("es"))
             val px = sw * 0.07f
-            val tb = sw * 0.24f
+            val tb = sw * 0.34f
             c.drawText(t, px, tb, timeO); c.drawText(t, px, tb, timeP)
-            val db = tb + sw * 0.085f
+            val db = tb + sw * 0.1f
             c.drawText(d, px + sw * 0.01f, db, dateO); c.drawText(d, px + sw * 0.01f, db, dateP)
         }
         return b

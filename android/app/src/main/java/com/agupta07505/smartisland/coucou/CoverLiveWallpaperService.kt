@@ -430,6 +430,12 @@ open class CoverLiveWallpaperService : WallpaperService() {
                 c.drawBitmap(b, -b.width / 2f, -b.height / 2f, bmp)
                 c.restore()
                 c.drawColor(Color.argb(105, 0, 0, 0))   // quieter, so the clock, the cover and the icons read
+                if (homeShade == null || homeShadeH != h) {
+                    homeShadeH = h
+                    homeShade = android.graphics.LinearGradient(0f, h * 0.45f, 0f, h.toFloat(), intArrayOf(Color.TRANSPARENT, Color.argb(150, 0, 0, 0), Color.argb(235, 0, 0, 0)), floatArrayOf(0f, 0.55f, 1f), android.graphics.Shader.TileMode.CLAMP)
+                    homeShadePaint.shader = homeShade
+                }
+                c.drawRect(0f, h * 0.45f, w.toFloat(), h.toFloat(), homeShadePaint)   // the gradient the icons sit on
             }
             val minute = System.currentTimeMillis() / 60_000L
             val mode = (minute shl 1) + (if (CoverBus.current().playing) 1 else 0)   // minute passed, or music started/stopped
@@ -486,12 +492,21 @@ open class CoverLiveWallpaperService : WallpaperService() {
         private var homeBgTried = false
 
         /** Home only: a dark picture from `files/fondos/home` (the same set as the lock screen), a new one every 10 minutes. */
+        private var homeShade: android.graphics.LinearGradient? = null
+        private var homeShadeH = 0
+        private val homeShadePaint = Paint()
+
         private fun refreshHomeBg() {
             if (!homeMode) return
             val now = System.currentTimeMillis()
-            if (homeBg != null && now - homeBgAt < 600_000L) return
-            homeBgTried = true
+            val want = getSharedPreferences("coucou_phone", MODE_PRIVATE).getString("bn_id", null)   // the lock screen's pick: same picture on both
             val dir = java.io.File(filesDir, "fondos/home")
+            if (homeBg != null && (want == null || want == homeBgId) && now - homeBgAt < 600_000L) return
+            homeBgTried = true
+            if (want != null) {
+                val b = android.graphics.BitmapFactory.decodeFile(java.io.File(dir, "$want.jpg").path)
+                if (b != null) { homeBg?.recycle(); homeBg = b; homeBgId = want; homeBgAt = now; return }
+            }
             val ids = dir.listFiles { f -> f.extension == "jpg" }?.map { it.nameWithoutExtension }.orEmpty().filter { it != homeBgId }.shuffled()
             for (id in ids.take(8)) {
                 val b = android.graphics.BitmapFactory.decodeFile(java.io.File(dir, "$id.jpg").path) ?: continue
