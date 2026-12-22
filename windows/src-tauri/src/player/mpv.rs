@@ -143,7 +143,7 @@ async fn connect_or_launch(sock: &Path, launcher: impl Fn() -> io::Result<()>) -
 /// The stream URL is already resolved (videod), so mpv only has to open it.
 const VIDEO_SETTLE: Duration = Duration::from_secs(10);
 
-fn video_socket_path() -> PathBuf {
+pub fn video_socket_path() -> PathBuf {
     socket_path().with_file_name("coucou-video.sock")
 }
 

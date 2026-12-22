@@ -494,6 +494,14 @@ mod imp {
             let xid = WINDOW.with(|cell| {
                 let mut slot = cell.borrow_mut();
                 let win = slot.get_or_insert_with(|| {
+                    // A video mpv left by a Coucou that was restarted draws into a window that no longer exists and
+                    // never answers (the TV stays black): the new window gets a new mpv.
+                    let _ = std::process::Command::new("pkill")
+                        .args(["-9", "-f", "--", &format!("--input-ipc-server={}", crate::player::mpv::video_socket_path().display())])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
                     let w = gtk::Window::new(gtk::WindowType::Toplevel);
                     w.set_title("Coucou video");
                     w.set_type_hint(gtk::gdk::WindowTypeHint::Desktop);
