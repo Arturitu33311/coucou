@@ -244,6 +244,7 @@ let videoSyncTimer: number | null = null;
 
 /** Asks for the song's music video (once per song); the page's own scene stays until it plays. */
 async function syncVideo(t: MusicTrack | null) {
+  if (TV) return;
   const key = videoKeyOf(t);
   if (key === videoKey) return;
   videoKey = key;
@@ -269,6 +270,7 @@ async function syncVideo(t: MusicTrack | null) {
 
 /** Lines the video up with where the song is now. */
 function syncVideoPosition() {
+  if (TV) return;
   if (!track || !videoOn) return;
   void Bridge.desktopVideoSync(musicPosition(track as MusicInfo) / 1000);
 }
@@ -311,18 +313,17 @@ function setVideo(on: boolean, separate = videoSeparate) {
   const behind = on && !separate;
   root.classList.toggle("has-video", behind);
   document.documentElement.classList.toggle("has-video", behind);
-  sendTvLyrics();
+  // the lyrics belong to the TV (its own window, TV above): not on this screen while the video plays there
+  document.documentElement.classList.toggle("tv-lyrics", videoSeparate);
 }
 
-/** The song's lyrics become the TV video's subtitles (none when the video draws the words itself). */
-function sendTvLyrics() {
-  if (!videoOn || !videoSeparate) return;
-  const lines = pickedLyrics || !lyrics ? [] : lyrics.map((l) => ({ t: l.t, text: l.text }));
-  void Bridge.desktopVideoLyrics(lines);
-}
+/** This page is the TV's lyrics window (label `desktop-tv`): only the animated lyrics, no controls, no video. */
+const TV = (window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } })
+  .__TAURI_INTERNALS__?.metadata?.currentWindow?.label === "desktop-tv";
 
 /** The video plays while the song plays and the page is seen; a seek or a resume lines it up again. */
 function syncVideoPlay() {
+  if (TV) return;
   syncVideoTimer();
   if (!videoOn) return;
   const paused = !(track?.status === "Playing" && pageSeen());
@@ -415,7 +416,6 @@ async function loadLyrics(key: string) {
     const lines = await Bridge.musicLyrics(t.title, t.artists.join(", "), t.album, t.lengthMs);
     if (trackKey !== key) return;
     lyrics = lines && lines.length > 0 ? lines : null;
-    sendTvLyrics();
   } catch {
     // "fetch online" is off, or lrclib could not be reached: no line
     if (trackKey !== key) return;
@@ -629,7 +629,7 @@ function syncRest() {
 }
 
 function setWallpaper(on: boolean) {
-  hasWallpaper = on;
+  hasWallpaper = on && !TV;
   root.classList.toggle("has-wallpaper", on);
   document.documentElement.classList.toggle("has-wallpaper", on);
   syncRest();
@@ -676,6 +676,16 @@ function wake() {
   barView?.tick();
 }
 
+/** In the TV window everything but the animated lyrics goes: each ancestor of `kinetic` loses its other children. */
+function onlyKinetic() {
+  let n: HTMLElement = kinetic.root;
+  while (n !== root && n.parentElement) {
+    const p = n.parentElement;
+    for (const c of Array.from(p.children)) if (c !== n) (c as HTMLElement).style.display = "none";
+    n = p;
+  }
+}
+
 async function main() {
   layout();
   paintScene();
@@ -717,13 +727,17 @@ async function main() {
     syncVideoTimer();
   });
   // read off the picture a few seconds in: this video draws the words itself
+  // the TV's window learns from the other one whether the video draws the words itself
+  void onEvent<boolean>("desktop-tv-drawn", (on) => {
+    if (TV) setVideoLyrics(on, "");
+  });
   void onEvent("desktop-video-lyrics", () => {
+    if (TV) setVideoLyrics(true, "");
     if (!track) return;
     drawnLyricsFor = videoKey;
     if (!videoOn) return;
     pickedLyrics = true;
     setVideoLyrics(true, track.title);
-    sendTvLyrics();
   });
   // the dropped stream was resolved again and plays where the song is
   void onEvent("desktop-video-back", () => {
@@ -735,6 +749,10 @@ async function main() {
     syncVideoPosition();
   });
 
+  if (TV) {
+    document.documentElement.classList.add("tv");
+    root.classList.add("immersive");
+  }
   const boot = await Bridge.boot();
   setLanguage(resolveLanguage(boot?.settings.language, systemLanguages()));
   musicOnline = !!boot?.settings.musicOnline;
@@ -743,6 +761,7 @@ async function main() {
   buildPanels();
   updatePanels();
   motion.enter();
+  if (TV) onlyKinetic();
 
   void onEvent<Settings>("settings-changed", (s) => {
     setLanguage(resolveLanguage(s.language, systemLanguages()));

@@ -378,8 +378,6 @@ export const Bridge = {
   desktopVideoPause: (paused: boolean) => call<void>("desktop_video_pause", { paused }),
   /** The song is at `positionS`: the video catches up if it drifted. */
   desktopVideoSync: (positionS: number) => call<void>("desktop_video_sync", { positionS }),
-  /** The lyrics for a video on another monitor (a TV): they become its subtitles (empty: none). `t` in ms. */
-  desktopVideoLyrics: (lines: { t: number; text: string }[]) => call<void>("desktop_video_lyrics", { lines }),
 
   // ── Phone link (Coucou for Android) ───────────────────────────────────────
   phoneLinkStatus: () => call<PhoneLinkStatus>("phone_link_status"),

@@ -239,6 +239,7 @@ mod imp {
         // The old song's video goes at once: the page's scene stands in until the new one plays.
         ACTIVE.store(false, Ordering::SeqCst);
         show_window(&app, false);
+        let _ = app.emit("desktop-tv-drawn", false);
         if title.trim().is_empty() {
             mpv::video_stop().await;
             return none;
@@ -337,6 +338,7 @@ mod imp {
                     if lyrics && !video.lyrics { "si" } else { "no" }
                 ));
                 let separate = crate::desktop_player::window::separate_video(&app);
+                let _ = app.emit("desktop-tv-drawn", lyrics);
                 tauri::async_runtime::spawn(watch(app, seq));
                 Shown { shown: true, lyrics, separate }
             }
@@ -537,6 +539,9 @@ mod imp {
                     }
                     win.show();
                     crate::desktop_player::window::raise(&app2);
+                    if crate::desktop_player::window::separate_video(&app2) {
+                        crate::desktop_player::window::show_tv(&app2);
+                    }
                     // GNOME places a window that maps above the desktop-level ones, and not always before the
                     // raise above lands: the player goes over the video again once it has settled (live, the
                     // video sat over the menu and the bar until the next restack).
@@ -545,11 +550,13 @@ mod imp {
                         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
                             if ACTIVE.load(Ordering::SeqCst) {
                                 crate::desktop_player::window::raise(&app3);
+                                crate::desktop_player::window::raise_tv(&app3);
                             }
                         });
                     }
                 } else {
                     win.hide();
+                    crate::desktop_player::window::hide_tv(&app2);
                 }
             });
         });
