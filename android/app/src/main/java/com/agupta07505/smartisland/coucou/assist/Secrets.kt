@@ -21,6 +21,8 @@ object SecretNames {
     const val TG_CHAT = "telegram_chat"
     /** The key of the quick Jinx's bridge on the server (the same one the glasses and the laptop use). */
     const val G2_KEY = "g2_key"
+    /** Key of the presence inbox (see PhoneSettings.mochiKey). */
+    const val MOCHI_KEY = "mochi_key"
 }
 
 interface Secrets {

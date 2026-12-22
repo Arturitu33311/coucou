@@ -5,8 +5,11 @@
 package com.agupta07505.smartisland.coucou.phone
 
 import android.content.Context
+import com.agupta07505.smartisland.coucou.assist.KeystoreSecrets
+import com.agupta07505.smartisland.coucou.assist.SecretNames
+import com.agupta07505.smartisland.coucou.assist.Secrets
 
-/** The two hosts the phone talks to, and the two switches. Plain preferences: no secret is kept here. */
+/** The two hosts the phone talks to, and the two switches. Plain preferences: secrets go to [KeystoreSecrets]. */
 object PhoneSettings {
     const val SERVER = "server"
     const val LAPTOP = "laptop"
@@ -124,9 +127,38 @@ object PhoneSettings {
     }
 
     /** Key for the presence inbox (same as ~/.config/mochi-presence/key on the server). */
-    fun mochiKey(c: Context): String = prefs(c).getString("mochiKey", "") ?: ""
-
-    fun saveMochiKey(c: Context, v: String) {
-        prefs(c).edit().putString("mochiKey", v.trim()).apply()
+    @Synchronized
+    fun mochiKey(c: Context): String {
+        mochiKeyCache?.let { return it }
+        val secrets = KeystoreSecrets(c)
+        val plain = prefs(c).getString(PLAIN_MOCHI_KEY, null)
+        val key = migratedKey(plain, secrets) { prefs(c).edit().remove(PLAIN_MOCHI_KEY).apply() }
+        if (key.isNotEmpty()) mochiKeyCache = key // an unreadable Keystore is asked again on the next beat
+        return key
     }
+
+    @Synchronized
+    fun saveMochiKey(c: Context, v: String) {
+        val key = v.trim()
+        mochiKeyCache = key
+        // The old plain copy goes only once the encrypted one is known to read back.
+        if (storedEncrypted(key, KeystoreSecrets(c))) prefs(c).edit().remove(PLAIN_MOCHI_KEY).apply()
+        else prefs(c).edit().putString(PLAIN_MOCHI_KEY, key).apply()
+    }
+
+    private const val PLAIN_MOCHI_KEY = "mochiKey"
+
+    /** Read on every presence beat: kept here so the Keystore is not asked each time. */
+    private var mochiKeyCache: String? = null
+}
+
+/** Saved encrypted, and read back the same. False when the Keystore fails, so the caller keeps what it has. */
+internal fun storedEncrypted(key: String, secrets: Secrets): Boolean =
+    runCatching { secrets.put(SecretNames.MOCHI_KEY, key); secrets.get(SecretNames.MOCHI_KEY) == key }.getOrDefault(false)
+
+/** The key, moving one that an older version left in plain preferences ([plain]) into [secrets]. */
+internal fun migratedKey(plain: String?, secrets: Secrets, dropPlain: () -> Unit): String {
+    if (plain == null) return runCatching { secrets.get(SecretNames.MOCHI_KEY) }.getOrNull() ?: ""
+    if (storedEncrypted(plain, secrets)) dropPlain()
+    return plain
 }
