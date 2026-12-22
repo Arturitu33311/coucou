@@ -114,3 +114,8 @@ x11rb = { version = "0.13", default-features = false, features = ["xinput", "xte
 cpal = { version = "0.18", features = ["pulseaudio"] }
 # The clipboard for Flow dictation (X11, and Wayland's data-control protocol).
 arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
+
+# This is a personal Linux build, rebuilt after every small change: recompile only what changed (about 1-2 min
+# instead of 6-7). The binary is a little bigger and slower; set to false for a distributable release.
+[profile.release]
+incremental = true
