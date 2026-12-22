@@ -19,10 +19,11 @@ class AudioLinkPlaybackTest {
     }
 
     @Test
-    fun a_burst_of_a_few_hundred_ms_is_played_not_dropped() {
-        // A dozing Wi-Fi hands over 300 ms at once: with the old 200 ms limit that was dropped (cuts and skips).
-        assertEquals(PlaybackAction.Play, playbackPlan(300, started = true))
-        assertEquals(PlaybackAction.Play, playbackPlan(trackBufferMs(5), started = true))
+    fun a_burst_of_a_few_hundred_ms_is_played_once_the_tuner_has_grown_the_buffer() {
+        // A dozing Wi-Fi hands over 300 ms at once. At the short base buffer part of it is dropped, and that makes the
+        // tuner grow the buffer (JitterTunerTest); grown, the same burst plays.
+        assertEquals(PlaybackAction.Drop, playbackPlan(300, started = true, maxQueueMs = queueLimitMs(trackBufferMs(5))))
+        assertEquals(PlaybackAction.Play, playbackPlan(300, started = true, maxQueueMs = queueLimitMs(TUNER_MAX_MS)))
     }
 
     /**
