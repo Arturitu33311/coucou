@@ -1,0 +1,13 @@
+[Unit]
+Description=Jinx DJ en Discord
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/alan/jinx-dj-discord
+EnvironmentFile=/home/alan/jinx-dj-discord/.env
+ExecStart=/home/alan/jinx-dj-discord/venv/bin/python -u /home/alan/jinx-dj-discord/bot.py
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=default.target

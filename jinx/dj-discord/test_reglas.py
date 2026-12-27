@@ -62,6 +62,18 @@ class Seleccion(unittest.TestCase):
         self.assertEqual([r.votos_necesarios(n) for n in (0, 1, 2, 3, 4, 5)], [1, 1, 1, 2, 2, 3])
 
 
+class Momento(unittest.TestCase):
+    def test_habla_solo_en_silencio_y_a_tiempo(self):
+        self.assertEqual(r.momento("presenta", 3, 0.5), "esperar")
+        self.assertEqual(r.momento("presenta", 5, 2.5), "decir")
+        self.assertEqual(r.momento("presenta", 16, 9), "tarde")
+        self.assertEqual(r.momento("comenta", 10, 9), "esperar")
+        self.assertEqual(r.momento("comenta", 40, 9), "decir")
+
+    def test_no_habla_en_todas(self):
+        self.assertEqual([r.turno(n) for n in range(6)], ["entrada", None, "comenta", "presenta", None, "comenta"])
+
+
 class Silencio(unittest.TestCase):
     def test_solo_cuenta_voz(self):
         o = r.Oido()

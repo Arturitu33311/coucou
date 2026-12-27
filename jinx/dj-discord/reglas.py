@@ -98,6 +98,25 @@ def votos_necesarios(oyentes: int) -> int:
     return max(1, (oyentes + 1) // 2)
 
 
+HUECO_S = 2.0
+VENTANA = {"comenta": (30.0, 60.0)}  # las demás presentan: solo al empezar
+
+
+def turno(n: int):
+    """Qué se dice en la canción número [n] de la llamada; en muchas, nada."""
+    if n == 0:
+        return "entrada"
+    return {0: "presenta", 2: "comenta"}.get(n % 3)
+
+
+def momento(tipo: str, transcurrido: float, callados: float) -> str:
+    """"decir", "esperar" o "tarde" para una frase ya lista."""
+    desde, hasta = VENTANA.get(tipo, (0.0, 15.0))
+    if transcurrido > hasta:
+        return "tarde"
+    return "decir" if transcurrido >= desde and callados >= HUECO_S else "esperar"
+
+
 class Oido:
     """Sabe cuánto llevan todos callados por los paquetes de voz que llegan; no descifra ni guarda nada."""
 
