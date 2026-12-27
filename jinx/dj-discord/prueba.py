@@ -38,7 +38,7 @@ class Bot(discord.Client):
         intents.guilds = intents.voice_states = True
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.tree = app_commands.CommandTree(self)
-        self.paquetes, self.ultimo = 0, 0.0
+        self.paquetes, self.ultimo, self.recibidos = 0, 0.0, 0
         self.pedido_en = {}  # servidor -> cuándo fue el último pedido
 
     async def on_guild_join(self, g):
@@ -53,6 +53,7 @@ class Bot(discord.Client):
 
     def escucha(self, data: bytes):
         # RTP de voz (tipo 120): Discord solo lo manda mientras alguien habla. No se descifra.
+        self.recibidos += 1
         if len(data) > 44 and data[1] & 0x7F == 120:
             self.paquetes, self.ultimo = self.paquetes + 1, time.monotonic()
 
@@ -64,6 +65,15 @@ def fuera_de_mi_canal(i: discord.Interaction) -> bool:
     """El bot ya está en un canal y quien manda no está en él."""
     vc = i.guild.voice_client
     return vc is not None and getattr(i.user.voice, "channel", None) != vc.channel
+
+
+def estado(vc) -> str:
+    """Lo que hace falta para saber por qué no se oye (cifrado DAVE, permisos, envío)."""
+    c, yo = vc._connection, vc.guild.me.voice
+    d = c.dave_session
+    return "dave v%s lista=%s cifra=%s enviados=%s recibidos=%d mute=%s suppress=%s canal=%s gente=%d sonando=%s" % (
+        c.dave_protocol_version, d.ready if d else None, c.can_encrypt, getattr(vc, "sequence", "?"), bot.recibidos,
+        yo and yo.mute, yo and yo.suppress, vc.channel.type, len(vc.channel.voice_states), vc.is_playing())
 
 
 @bot.tree.command(description="Entra a tu canal y toca una canción")
@@ -91,11 +101,12 @@ async def prueba(i: discord.Interaction, cancion: app_commands.Range[str, 1, 150
             vc.stop()
         fuente = discord.PCMVolumeTransformer(discord.FFmpegPCMAudio(ruta), volume=0.4)
         vc.play(fuente)
+        print("empieza | %s" % estado(vc), flush=True)
         await i.followup.send("Sonando: " + discord.utils.escape_markdown(cancion))
         while vc.source is fuente and (vc.is_playing() or vc.is_paused()):
             await asyncio.sleep(5)
             callados = time.monotonic() - bot.ultimo if bot.ultimo else -1
-            print("paquetes de voz %d, silencio %.0f s" % (bot.paquetes, callados), flush=True)
+            print("paquetes de voz %d, silencio %.0f s | %s" % (bot.paquetes, callados, estado(vc)), flush=True)
     finally:
         shutil.rmtree(carpeta, ignore_errors=True)
 
