@@ -79,14 +79,14 @@ export function foldsOnBlur(s: {
 
 const isWindows = (userAgent: string) => userAgent.includes("Windows");
 
-/** What the selector offers: YT Music (mpv + yt-dlp) is Linux only, so Windows has Spotify alone. */
+/** One source per system, so no selector: Linux plays YT Music only (mpv + yt-dlp), Windows has Spotify alone. */
 export function sourceOptions(userAgent: string): PlayerSource[] {
-  return isWindows(userAgent) ? ["spotify"] : ["spotify", "ytmusic", "both"];
+  return isWindows(userAgent) ? ["spotify"] : ["ytmusic"];
 }
 
 /** What a search really asks for, from the remembered choice. */
-export function effectiveSource(choice: Settings["playerSource"], userAgent: string): PlayerSource {
-  return isWindows(userAgent) ? "spotify" : choice;
+export function effectiveSource(_choice: Settings["playerSource"], userAgent: string): PlayerSource {
+  return isWindows(userAgent) ? "spotify" : "ytmusic";
 }
 
 export const SOURCE_NAME: Record<PlayerSourceName, string> = { spotify: "Spotify", ytmusic: "YT Music" };

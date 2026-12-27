@@ -70,21 +70,21 @@ test("barsWantedOnlyWhilePlayerVisible", () => {
 });
 
 test("selectorHidesYtMusicOnWindows", () => {
-  assert.deepEqual(sourceOptions(LINUX_UA), ["spotify", "ytmusic", "both"]);
+  assert.deepEqual(sourceOptions(LINUX_UA), ["ytmusic"]);
   assert.deepEqual(sourceOptions(WINDOWS_UA), ["spotify"]);
   assert.equal(effectiveSource("both", WINDOWS_UA), "spotify");
   assert.equal(effectiveSource("ytmusic", WINDOWS_UA), "spotify");
-  assert.equal(effectiveSource("both", LINUX_UA), "both");
-  assert.equal(effectiveSource("ytmusic", LINUX_UA), "ytmusic");
+  assert.equal(effectiveSource("both", LINUX_UA), "ytmusic");
+  assert.equal(effectiveSource("spotify", LINUX_UA), "ytmusic");
 
-  // The view built on Windows has no YT Music button; on Linux it does.
+  // Windows offers Spotify alone; Linux YT Music alone.
   const { actions } = fakeActions();
   const win = buildPlayerView(actions, { userAgent: WINDOWS_UA });
   assert.equal(win.el.find(".pl-src").length, 1);
   assert.ok(!win.el.textContent.includes("YT Music"));
   const linux = buildPlayerView(actions, { userAgent: LINUX_UA });
-  assert.equal(linux.el.find(".pl-src").length, 3);
-  assert.ok(linux.el.textContent.includes("YT Music"));
+  assert.equal(linux.el.find(".pl-src").length, 1);
+  assert.ok(!linux.el.textContent.includes("Spotify"));
 });
 
 test("idleCollapsesAfter30s", () => {
@@ -523,20 +523,27 @@ test("Connect Spotify shows up front when Spotify has no session and is selected
     await withAnswers({ player_spotify_connected: false }, async () => {
       State.settings.playerSource = "both";
       const { actions } = fakeActions();
-      const host = buildPlayerView(actions, { userAgent: LINUX_UA });
+      const host = buildPlayerView(actions, { userAgent: WINDOWS_UA });
       State.mode = "expanded";
       State.view = "player";
       host.sync();
       await flush();
       assert.ok(loginButton(host), "offered before any search");
-      // YT Music alone has no use for it.
-      host.el.find(".pl-src").find((b) => b.getAttribute("data-src") === "ytmusic").fire("click");
+    });
+    // Linux plays YT Music only: a remembered Spotify choice offers nothing.
+    await withAnswers({ player_spotify_connected: false }, async () => {
+      State.settings.playerSource = "spotify";
+      const { actions } = fakeActions();
+      const host = buildPlayerView(actions, { userAgent: LINUX_UA });
+      mock.timers.tick(5000);
+      host.sync();
+      await flush();
       assert.equal(loginButton(host), undefined);
     });
     await withAnswers({ player_spotify_connected: true }, async () => {
       State.settings.playerSource = "spotify";
       const { actions } = fakeActions();
-      const host = buildPlayerView(actions, { userAgent: LINUX_UA });
+      const host = buildPlayerView(actions, { userAgent: WINDOWS_UA });
       mock.timers.tick(5000);
       host.sync();
       await flush();

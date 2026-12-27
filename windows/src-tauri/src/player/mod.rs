@@ -507,6 +507,11 @@ pub async fn player_jinx_dj(request: String) -> Result<(), String> {
 /// Local history plus Spotify's recently played (only with a session: never asks to sign in for this).
 #[tauri::command]
 pub async fn player_recents() -> Vec<Item> {
+    // Linux plays YT Music only: Spotify is neither asked nor listed.
+    if cfg!(target_os = "linux") {
+        let local = history::load().into_iter().filter(|e| e.item.source == Source::Ytmusic).collect();
+        return merge_recents(local, Vec::new(), RECENTS_MAX);
+    }
     let remote = match spotify_auth::access_token().await {
         Ok(_) => spotify_api::recently_played().await.unwrap_or_else(|e| {
             eprintln!("player: recently played failed: {e}");
