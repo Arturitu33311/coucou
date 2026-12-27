@@ -84,7 +84,7 @@ test("selectorHidesYtMusicOnWindows", () => {
   assert.ok(!win.el.textContent.includes("YT Music"));
   const linux = buildPlayerView(actions, { userAgent: LINUX_UA });
   assert.equal(linux.el.find(".pl-src").length, 1);
-  assert.ok(!linux.el.textContent.includes("Spotify"));
+  assert.equal(linux.el.find(".pl-src")[0].getAttribute("data-src"), "ytmusic");
 });
 
 test("idleCollapsesAfter30s", () => {
