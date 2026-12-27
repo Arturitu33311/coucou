@@ -1,2 +1,4 @@
 discord.py[voice]>=2.7
+# davey 0.2 exige un paso que discord.py 2.7.1 no hace: la sesión nunca queda lista y no se oye nada
+davey>=0.1.7,<0.2
 yt-dlp[default]
