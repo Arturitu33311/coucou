@@ -76,6 +76,12 @@ pub fn desktop_video_drawn() -> bool {
     DRAWN.load(Ordering::SeqCst)
 }
 
+/// The same lead for the page's own lyrics, in milliseconds.
+#[tauri::command]
+pub fn desktop_song_lead() -> f64 {
+    trim_s() * 1000.0
+}
+
 /// The page sends the song\'s lyrics for a video on another monitor: they become its subtitles (empty: none).
 #[tauri::command]
 pub async fn desktop_video_lyrics(lines: Vec<TvLine>) {

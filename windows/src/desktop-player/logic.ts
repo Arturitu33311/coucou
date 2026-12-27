@@ -145,3 +145,9 @@ export const REST_AFTER_MS = 6000;
 export function resting(hasWallpaper: boolean, status: string | undefined, movedAt: number, now: number): boolean {
   return hasWallpaper && status !== "Playing" && now - movedAt >= REST_AFTER_MS;
 }
+
+/** Where the lyrics are in the song. The phone's position reaches this computer late, so its song runs
+ *  `leadMs` ahead of what it is told, the same lead its video has. */
+export function lyricPosition(t: { player: string; status: string }, posMs: number, leadMs: number): number {
+  return t.status === "Playing" && t.player.startsWith("coucou.phone") ? Math.max(0, posMs + leadMs) : posMs;
+}

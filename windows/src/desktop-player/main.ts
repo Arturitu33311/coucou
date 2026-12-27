@@ -28,7 +28,7 @@ import { buildRecents, type RecentsView } from "./recents";
 import { buildSearch, QueryGate, type SearchView } from "./search";
 import { buildPlayerBar, type PlayerBarView } from "./bar";
 import { Feedback } from "./feedback";
-import { lyricOverWallpaper, lyricPlace, lyricShown, lyricsPosOf, playedMatch, playerSource, progressTimerWanted, REST_AFTER_MS, rereadWanted, resting, SongLists, sourceLabel, videoKeyOf } from "./logic";
+import { lyricOverWallpaper, lyricPlace, lyricPosition, lyricShown, lyricsPosOf, playedMatch, playerSource, progressTimerWanted, REST_AFTER_MS, rereadWanted, resting, SongLists, sourceLabel, videoKeyOf } from "./logic";
 import type { PlayerItem } from "../core/player";
 import { has3d } from "./tilt";
 import { buildImmersive, type ImmersiveView } from "./immersive";
@@ -171,6 +171,8 @@ let artData: string | null = null;
 let recents: PlayerItem[] = [];
 /** The history's entry for the song playing, when the glass player started it. */
 let played: PlayerItem | null = null;
+/** How far ahead the phone's song runs (~/.config/coucou/video-trim-ms), read once per song. */
+let songLeadMs = 0;
 /** The song the history was read a second time for (once per song). */
 let rereadKey = "";
 /** mpv writes the history once the song has started: read it again this much later. */
@@ -198,6 +200,10 @@ function updatePanels() {
 /** Once per song: what was played lately, for the recents and the cover flow's artist. */
 async function refreshLists() {
   const seq = listsGate.next();
+  void Bridge.desktopSongLead().then((ms) => {
+    songLeadMs = ms ?? 0;
+    paintLyric();
+  });
   const rec = (await Bridge.playerRecents()) ?? [];
   if (!listsGate.isCurrent(seq)) return;
   recents = rec;
@@ -580,7 +586,7 @@ function paintLyric() {
   let timed: Timed | undefined;
   let at = 0;
   if (t && lines) {
-    const pos = musicPosition(t as MusicInfo);
+    const pos = lyricPosition(t, musicPosition(t as MusicInfo), songLeadMs);
     const idx = lyricIndex(lines, pos);
     text = idx >= 0 ? lines[idx].text.trim() : "";
     const words = idx >= 0 ? lines[idx].words : undefined;

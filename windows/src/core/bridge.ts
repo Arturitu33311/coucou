@@ -377,6 +377,8 @@ export const Bridge = {
   desktopWallpaperFromFrame: () => call<{ ok: boolean; reason: string }>("desktop_wallpaper_from_frame"),
   /** Whether the video on screen draws the words itself (the TV's lyrics window asks when it opens). */
   desktopVideoDrawn: () => call<boolean>("desktop_video_drawn"),
+  /** Milliseconds the phone's song runs ahead of the position it reports. */
+  desktopSongLead: () => call<number>("desktop_song_lead"),
   desktopVideoPause: (paused: boolean) => call<void>("desktop_video_pause", { paused }),
   /** The song is at `positionS`: the video catches up if it drifted. */
   desktopVideoSync: (positionS: number) => call<void>("desktop_video_sync", { positionS }),

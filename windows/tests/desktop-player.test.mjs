@@ -563,3 +563,14 @@ test("videoKeyOf: one video per song, whatever player or length reports it", () 
   assert.equal(videoKeyOf({ title: "  ", artists: [] }), "");
 });
 
+
+// ── Lyrics of the phone's song ────────────────────────────────────────────────
+
+const { lyricPosition } = await import("../src/desktop-player/logic.ts");
+
+test("lyricPosition: the phone's song runs ahead of the position it is told, like its video", () => {
+  assert.equal(lyricPosition({ player: "coucou.phone", status: "Playing" }, 10_000, 600), 10_600);
+  assert.equal(lyricPosition({ player: "mpv", status: "Playing" }, 10_000, 600), 10_000);
+  assert.equal(lyricPosition({ player: "coucou.phone", status: "Paused" }, 10_000, 600), 10_000);
+  assert.equal(lyricPosition({ player: "coucou.phone", status: "Playing" }, 100, -600), 0);
+});

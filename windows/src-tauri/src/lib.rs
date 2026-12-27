@@ -1677,6 +1677,7 @@ pub fn run() {
             desktop_player::video::desktop_video_sync,
             desktop_player::video::desktop_video_lyrics,
             desktop_player::video::desktop_video_drawn,
+            desktop_player::video::desktop_song_lead,
             desktop_player::wallpaper::desktop_wallpaper_from_frame,
             desktop_player::wallpaper::desktop_immersive,
             sounds::custom_sounds,
