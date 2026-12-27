@@ -41,6 +41,10 @@ class Bot(discord.Client):
         self.paquetes, self.ultimo = 0, 0.0
         self.pedido_en = {}  # servidor -> cuándo fue el último pedido
 
+    async def on_guild_join(self, g):
+        self.tree.copy_global_to(guild=g)
+        await self.tree.sync(guild=g)
+
     async def on_ready(self):
         for g in self.guilds:
             self.tree.copy_global_to(guild=g)
