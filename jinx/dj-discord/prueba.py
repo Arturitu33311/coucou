@@ -1,6 +1,7 @@
 """Prototipo: /prueba <canción> entra a tu canal, la toca y cuenta los paquetes de voz de quienes hablan."""
 import asyncio
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -11,17 +12,23 @@ from discord import app_commands
 
 YTDLP = str(Path(__file__).parent / "venv/bin/yt-dlp")
 INTENTOS = 7
+MAX_SEGUNDOS, MAX_BYTES, ESPERA_S = 900, "40M", 20
 
 
 def bajar(pedido: str, carpeta: str) -> str | None:
     """Baja el audio entero (YouTube bloquea parte de los intentos) y devuelve la ruta."""
     for _ in range(INTENTOS):
-        r = subprocess.run([YTDLP, "-q", "--no-warnings", "--no-playlist", "--js-runtimes", "node",
-                            "-f", "bestaudio/best", "-o", carpeta + "/%(id)s.%(ext)s",
-                            "--print", "after_move:filepath", "--", "ytsearch1:" + pedido],
-                           capture_output=True, text=True, timeout=120)
-        if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.strip().splitlines()[-1]
+        try:
+            r = subprocess.run([YTDLP, "-q", "--no-warnings", "--no-playlist", "--js-runtimes", "node",
+                                "--max-filesize", MAX_BYTES, "--match-filters", "duration<%d & !is_live" % MAX_SEGUNDOS,
+                                "-f", "bestaudio/best", "-o", carpeta + "/%(id)s.%(ext)s",
+                                "--print", "after_move:filepath", "--", "ytsearch1:" + pedido],
+                               capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            continue
+        if r.returncode == 0:
+            # sin ruta: el filtro lo descartó (muy largo, en vivo o muy pesado); repetir no cambia nada
+            return r.stdout.strip().splitlines()[-1] if r.stdout.strip() else None
     return None
 
 
@@ -29,9 +36,10 @@ class Bot(discord.Client):
     def __init__(self):
         intents = discord.Intents.none()
         intents.guilds = intents.voice_states = True
-        super().__init__(intents=intents)
+        super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.tree = app_commands.CommandTree(self)
         self.paquetes, self.ultimo = 0, 0.0
+        self.pedido_en = {}  # servidor -> cuándo fue el último pedido
 
     async def on_ready(self):
         for g in self.guilds:
@@ -48,32 +56,51 @@ class Bot(discord.Client):
 bot = Bot()
 
 
+def fuera_de_mi_canal(i: discord.Interaction) -> bool:
+    """El bot ya está en un canal y quien manda no está en él."""
+    vc = i.guild.voice_client
+    return vc is not None and getattr(i.user.voice, "channel", None) != vc.channel
+
+
 @bot.tree.command(description="Entra a tu canal y toca una canción")
-async def prueba(i: discord.Interaction, cancion: str):
+@app_commands.guild_only()
+async def prueba(i: discord.Interaction, cancion: app_commands.Range[str, 1, 150]):
     canal = getattr(i.user.voice, "channel", None)
     if canal is None:
         return await i.response.send_message("Entra a un canal de voz primero.", ephemeral=True)
+    if fuera_de_mi_canal(i):
+        return await i.response.send_message("Estoy en otro canal; entra conmigo.", ephemeral=True)
+    if time.monotonic() - bot.pedido_en.get(i.guild.id, -ESPERA_S) < ESPERA_S:
+        return await i.response.send_message("Espera tantito antes de pedir otra.", ephemeral=True)
+    bot.pedido_en[i.guild.id] = time.monotonic()
     await i.response.defer(thinking=True)
     carpeta = tempfile.mkdtemp(prefix="jinxdj-")
-    ruta = await asyncio.to_thread(bajar, cancion[:150], carpeta)
-    if ruta is None:
-        return await i.followup.send("YouTube no me dejó bajarla. Prueba otra vez.")
-    vc = i.guild.voice_client
-    if vc is None:
-        vc = await canal.connect(self_deaf=False)
-        vc._connection.add_socket_listener(bot.escucha)
-    elif vc.is_playing():
-        vc.stop()
-    vc.play(discord.PCMVolumeTransformer(discord.FFmpegPCMAudio(ruta), volume=0.4))
-    await i.followup.send("Sonando: " + cancion[:150])
-    while vc.is_playing():
-        await asyncio.sleep(5)
-        callados = time.monotonic() - bot.ultimo if bot.ultimo else -1
-        print("paquetes de voz %d, silencio %.0f s" % (bot.paquetes, callados), flush=True)
+    try:
+        ruta = await asyncio.to_thread(bajar, cancion, carpeta)
+        if ruta is None:
+            return await i.followup.send("No la pude bajar (YouTube, o es muy larga). Prueba otra.")
+        vc = i.guild.voice_client
+        if vc is None:
+            vc = await canal.connect(self_deaf=False)
+            vc._connection.add_socket_listener(bot.escucha)
+        elif vc.is_playing():
+            vc.stop()
+        fuente = discord.PCMVolumeTransformer(discord.FFmpegPCMAudio(ruta), volume=0.4)
+        vc.play(fuente)
+        await i.followup.send("Sonando: " + discord.utils.escape_markdown(cancion))
+        while vc.source is fuente and (vc.is_playing() or vc.is_paused()):
+            await asyncio.sleep(5)
+            callados = time.monotonic() - bot.ultimo if bot.ultimo else -1
+            print("paquetes de voz %d, silencio %.0f s" % (bot.paquetes, callados), flush=True)
+    finally:
+        shutil.rmtree(carpeta, ignore_errors=True)
 
 
 @bot.tree.command(description="Jinx se sale del canal")
+@app_commands.guild_only()
 async def adios(i: discord.Interaction):
+    if fuera_de_mi_canal(i):
+        return await i.response.send_message("Solo desde mi canal.", ephemeral=True)
     if i.guild.voice_client:
         await i.guild.voice_client.disconnect()
     await i.response.send_message("Me voy.")
