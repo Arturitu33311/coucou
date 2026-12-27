@@ -193,3 +193,26 @@ class MonitorReproductor(unittest.TestCase):
     def test_sin_lectura_none(self):
         self.assertIsNone(r.monitor_reproductor([]))
 
+
+
+class Colocar(unittest.TestCase):
+    def test_tras_remapear_la_ventana_vuelve_a_llenar_el_monitor(self):
+        # Pop Shell tesela la ventana mientras todavia es normal y se queda encogida
+        llamadas = []
+
+        def sh(*args, **_):
+            llamadas.append(args)
+            return "77" if args[:2] == ("xdotool", "search") else ""
+
+        proceso = unittest.mock.Mock(pid=1)
+        proceso.poll.return_value = None
+        with unittest.mock.patch.object(r, "sh", sh), \
+                unittest.mock.patch.object(r.subprocess, "Popen", return_value=proceso) as abrir, \
+                unittest.mock.patch.object(r, "sin_foco"), unittest.mock.patch.object(r, "ordenar"), \
+                unittest.mock.patch.object(r.time, "sleep"):
+            r.lanzar("video.mp4", 30, (1920, 1080, 222, 2160))
+        mapa = llamadas.index(("xdotool", "windowmap", "77"))
+        tam = llamadas.index(("xdotool", "windowsize", "77", "1920", "1080"))
+        pos = llamadas.index(("xdotool", "windowmove", "77", "222", "2160"))
+        self.assertLess(mapa, min(tam, pos))
+        self.assertIn("--no-keepaspect-window", abrir.call_args.args[0])

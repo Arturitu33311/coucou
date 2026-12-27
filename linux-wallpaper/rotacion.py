@@ -349,7 +349,7 @@ def lanzar(fondo, fps, mon=None):
     fija = imagen_fija(fondo, tam) if os.path.isdir(fondo) and not es_animada(fondo) else None
     if fija:
         cmd = ["mpv", "--no-config", "--no-audio", "--image-display-duration=inf", "--keep-open=yes", "--hwdec=no",
-               "--no-border", "--panscan=1", "--x11-name=coucou-fondo", "--load-scripts=no",
+               "--no-border", "--no-keepaspect-window", "--panscan=1", "--x11-name=coucou-fondo", "--load-scripts=no",
                "--geometry=%sx%s+%s+%s" % (tam + pos), "--", fija]
         cwd = None
     elif os.path.isdir(fondo):
@@ -357,7 +357,7 @@ def lanzar(fondo, fps, mon=None):
                "--silent", "--no-audio-processing", "--fps", str(fps), fondo]
         cwd = str(MOTOR.parent)
     else:
-        cmd = ["mpv", "--no-config", "--no-audio", "--loop-file=inf", "--hwdec=auto-safe", "--no-border",
+        cmd = ["mpv", "--no-config", "--no-audio", "--loop-file=inf", "--hwdec=auto-safe", "--no-border", "--no-keepaspect-window",
                "--panscan=1", "--x11-name=coucou-fondo", "--load-scripts=no", "--geometry=%sx%s+%s+%s" % (tam + pos), "--", fondo]
         cwd = None
     activa = sh("xdotool", "getactivewindow")
@@ -379,6 +379,9 @@ def lanzar(fondo, fps, mon=None):
        "-set", "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP")
     sin_foco(int(ventana))
     sh("xdotool", "windowmap", ventana)
+    # Pop Shell la tesela mientras aun es normal (su regla mira la clase, "mpv") y la deja encogida
+    sh("xdotool", "windowsize", ventana, *tam)
+    sh("xdotool", "windowmove", ventana, *pos)
     if activa:
         sh("xdotool", "windowactivate", activa)
     time.sleep(3)  # las escenas que el motor no sabe leer mueren aquí
