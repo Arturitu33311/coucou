@@ -40,6 +40,13 @@ Música con una DJ para las llamadas de Alan con amigos mientras juegan.
 - Música apagada: el cel baja a 22 % (`DjVoice.DuckedVolume`), y a veces la voz arranca durante un fundido,
   con la música en 0 (registro 2026-12-26 22:09:20).
 
+## Canciones nuevas y en tendencia (pedido 2026-12-26)
+- Fuente: `ytmusicapi` en el server: `get_charts("MX")` (Trending 20, top diario) y `get_explore()`
+  (`trending`, `new_releases`). Probado: devuelve canciones de México.
+- Cada tanda mezcla pedidos y gustos del grupo con 1 de cada 4 en tendencia o nueva; `/nuevas` pide solo esas.
+- Jinx solo dice "está en tendencia" o "es nueva" si la canción salió de esa lista.
+- `new_releases` trae álbumes, a menudo desconocidos: se filtra por artistas parecidos a lo que suena.
+
 ## Orden
 1. Prototipo: entra al canal, suena una canción y registra quién habla.
 2. Cola, tandas en modo grupo, mezcla de voz y música.
