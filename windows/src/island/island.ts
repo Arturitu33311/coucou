@@ -1515,7 +1515,9 @@ export class Island {
     this.botCanvas.style.left = `${this.botCx.value - wCss / 2}px`;
     this.botCanvas.style.top = `${this.botCy.value - BOT_OVERHANG / 2 - hCss / 2}px`;
 
-    const ctx = this.botCanvas.getContext("2d");
+    // Software canvas: with an accelerated one, WebKitGTK can leave the frame of a previous
+    // (bigger) size on screen as a frozen Mochi over the live one.
+    const ctx = this.botCanvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
 
     const focus = State.focusTask;
